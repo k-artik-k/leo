@@ -155,10 +155,11 @@ class MainActivity : ComponentActivity() {
                         }
                         AndroidCommandEnvironment.EVENT_SEARCH_SCREEN -> {
                             ScreenSearchBridge.setCapturing(true)
-                            runCatching { moveTaskToBack(true) }
                             startActivity(Intent(this@MainActivity, ScreenSearchActivity::class.java).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                putExtra(ScreenSearchActivity.EXTRA_PRE_CAPTURE_DELAY_MS, 440L)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
                             })
+                            runCatching { moveTaskToBack(true) }
                         }
                         AndroidCommandEnvironment.EVENT_OPEN_TRAINING -> {
                             currentPage = MainPage.TRAIN
@@ -226,10 +227,11 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onSearchScreen = {
                                         ScreenSearchBridge.setCapturing(true)
-                                        runCatching { moveTaskToBack(true) }
                                         startActivity(Intent(this@MainActivity, ScreenSearchActivity::class.java).apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            putExtra(ScreenSearchActivity.EXTRA_PRE_CAPTURE_DELAY_MS, 440L)
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
                                         })
+                                        runCatching { moveTaskToBack(true) }
                                     },
                                     onOpenSearch = { currentPage = MainPage.SEARCH },
                                     onOpenExplore = { currentPage = MainPage.EXPLORE },

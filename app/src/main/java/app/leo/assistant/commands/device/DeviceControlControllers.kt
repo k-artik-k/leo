@@ -9,11 +9,17 @@ import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 data class TorchActionResult(
@@ -24,33 +30,37 @@ data class TorchActionResult(
 
 class FlashlightController(private val context: Context) {
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val cameraManager = context.getSystemService(CameraManager::class.java)
     private val _isTorchOn = MutableStateFlow(false)
     val isTorchOn: StateFlow<Boolean> = _isTorchOn.asStateFlow()
+    @Volatile
     private var backFlashCameraId: String? = null
 
     init {
-        backFlashCameraId = findFlashCamera()?.first
-        val mgr = cameraManager
-        val targetId = backFlashCameraId
-        if (mgr != null && targetId != null) {
-            runCatching {
-                mgr.registerTorchCallback(
-                    object : CameraManager.TorchCallback() {
-                        override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
-                            if (cameraId == targetId) {
-                                _isTorchOn.value = enabled
+        scope.launch {
+            backFlashCameraId = findFlashCamera()?.first
+            val mgr = cameraManager
+            val targetId = backFlashCameraId
+            if (mgr != null && targetId != null) {
+                runCatching {
+                    mgr.registerTorchCallback(
+                        object : CameraManager.TorchCallback() {
+                            override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                                if (cameraId == targetId) {
+                                    _isTorchOn.value = enabled
+                                }
                             }
-                        }
 
-                        override fun onTorchModeUnavailable(cameraId: String) {
-                            if (cameraId == targetId) {
-                                _isTorchOn.value = false
+                            override fun onTorchModeUnavailable(cameraId: String) {
+                                if (cameraId == targetId) {
+                                    _isTorchOn.value = false
+                                }
                             }
-                        }
-                    },
-                    null
-                )
+                        },
+                        Handler(Looper.getMainLooper())
+                    )
+                }
             }
         }
     }

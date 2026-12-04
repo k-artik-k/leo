@@ -502,11 +502,13 @@ fun FloatingWindowSettingsScreen(
                     context.startActivity(permissionManager.createSettingsIntent(PermissionType.OVERLAY))
                 } else {
                     scope.launch {
+                        var updatedPrefs = prefs
                         onUpdatePrefs {
                             val next = it.copy(floatingShortcutEnabled = enable)
-                            FloatingAssistantOverlayService.syncWithPreferences(context, next)
+                            updatedPrefs = next
                             next
                         }
+                        FloatingAssistantOverlayService.syncWithPreferences(context, updatedPrefs)
                     }
                 }
             }

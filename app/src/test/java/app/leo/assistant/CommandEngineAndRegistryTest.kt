@@ -31,6 +31,7 @@ import app.leo.assistant.storage.LeoPreferences
 import app.leo.assistant.storage.ReminderRecord
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -621,6 +622,67 @@ class CommandEngineAndRegistryTest {
         )
         val rain = engine.processInput("Is it going to rain", prefs) as CommandResult.Success
         assertTrue(rain.message.contains("Pune"))
+    }
+
+    @Test
+    fun contextualFollowUps_resolveFlashlightVolumeDndBrightnessStopwatchReminders() = runTest {
+        val prefs = LeoPreferences()
+        env.grantedPermissions += setOf(
+            PermissionType.DO_NOT_DISTURB,
+            PermissionType.WRITE_SYSTEM_SETTINGS,
+            PermissionType.NOTIFICATIONS
+        )
+
+        // Flashlight contextual follow-ups
+        assertTrue(engine.processInput("Turn on flashlight", prefs) is CommandResult.Success)
+        assertTrue(env.torchOn)
+        val torchOff = engine.processInput("Turn it off", prefs)
+        assertTrue("Expected torchOff Success, got $torchOff", torchOff is CommandResult.Success)
+        assertFalse(env.torchOn)
+        assertNull("Contextual 'Turn it off' must not trigger web search", env.lastSearchQuery)
+
+        val torchBackOn = engine.processInput("Now turn it back on please", prefs)
+        assertTrue(torchBackOn is CommandResult.Success)
+        assertTrue(env.torchOn)
+
+        // Do Not Disturb contextual follow-up
+        assertTrue(engine.processInput("Turn on Do Not Disturb", prefs) is CommandResult.Success)
+        assertTrue(env.dndEnabled)
+        assertTrue(engine.processInput("Turn it off", prefs) is CommandResult.Success)
+        assertFalse(env.dndEnabled)
+
+        // Volume contextual follow-ups
+        assertEquals("Volume increased.", (engine.processInput("Volume up", prefs) as CommandResult.Success).message)
+        assertEquals("Volume lowered.", (engine.processInput("Turn it down", prefs) as CommandResult.Success).message)
+        assertEquals("Media volume set to 45%.", (engine.processInput("Set it to 45%", prefs) as CommandResult.Success).message)
+        assertEquals("Media audio muted.", (engine.processInput("Mute it", prefs) as CommandResult.Success).message)
+        assertEquals("Media volume restored.", (engine.processInput("Turn it back on", prefs) as CommandResult.Success).message)
+        assertNull(env.lastSearchQuery)
+
+        // Brightness contextual follow-ups
+        assertEquals("Brightness adjusted.", (engine.processInput("Increase brightness", prefs) as CommandResult.Success).message)
+        assertEquals("Brightness adjusted.", (engine.processInput("Make it dimmer", prefs) as CommandResult.Success).message)
+        assertEquals("Brightness set to 65%.", (engine.processInput("65%", prefs) as CommandResult.Success).message)
+
+        // Stopwatch contextual follow-ups
+        assertEquals("Stopwatch START", (engine.processInput("Start stopwatch", prefs) as CommandResult.Success).message)
+        assertEquals("Stopwatch LAP", (engine.processInput("Lap it", prefs) as CommandResult.Success).message)
+        assertEquals("Stopwatch STOP", (engine.processInput("Stop it", prefs) as CommandResult.Success).message)
+        assertEquals("Stopwatch RESET", (engine.processInput("Reset it", prefs) as CommandResult.Success).message)
+
+        // Reminder creation -> contextual cancellation
+        assertTrue(engine.processInput("Remind me in 10 minutes to stretch", prefs) is CommandResult.Success)
+        assertEquals(1, env.scheduledReminders.size)
+        val cancelledRem = engine.processInput("Cancel it", prefs) as CommandResult.Success
+        assertTrue(cancelledRem.message.contains("stretch", ignoreCase = true))
+        assertTrue(env.scheduledReminders.isEmpty())
+
+        // Clearing session clears contextual memory
+        assertTrue(engine.processInput("Turn on flashlight", prefs) is CommandResult.Success)
+        assertTrue(env.torchOn)
+        engine.clearSession()
+        engine.processInput("Turn it off", prefs)
+        assertTrue("Cleared session must not turn off flashlight on 'Turn it off'", env.torchOn)
     }
 
     @Test

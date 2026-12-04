@@ -27,7 +27,10 @@ data class SessionInteractionState(
     var pendingMultiTail: List<String> = emptyList(),
     var lastPrefs: LeoPreferences? = null,
     var confirmationGrantedInSession: Boolean = false,
-    var lastSpeechCorrections: List<SpeechCorrectionRule> = emptyList()
+    var lastSpeechCorrections: List<SpeechCorrectionRule> = emptyList(),
+    var lastExecutedCommandId: String? = null,
+    var lastExecutedNormalizedInput: String? = null,
+    var lastReminderTitle: String? = null
 ) {
     fun clear() {
         pendingClarification = null
@@ -37,6 +40,9 @@ data class SessionInteractionState(
         lastPrefs = null
         confirmationGrantedInSession = false
         lastSpeechCorrections = emptyList()
+        lastExecutedCommandId = null
+        lastExecutedNormalizedInput = null
+        lastReminderTitle = null
     }
 }
 
@@ -60,6 +66,7 @@ class CommandEngine(
         sessionState.pendingConfirmation = null
         sessionState.confirmationGrantedInSession = true
         val firstResult = pending.confirmedAction()
+        recordExecutedCommandContext(pending.commandId, pending.normalizedInput, firstResult)
         recordInteractiveState(firstResult)
         if (firstResult is CommandResult.NeedsClarification ||
             firstResult is CommandResult.NeedsConfirmation ||
@@ -102,6 +109,7 @@ class CommandEngine(
                     sessionState.pendingConfirmation = null
                     sessionState.confirmationGrantedInSession = true
                     val res = pending.confirmedAction()
+                    recordExecutedCommandContext(pending.commandId, pending.normalizedInput, res)
                     recordInteractiveState(res)
                     if (res is CommandResult.NeedsClarification ||
                         res is CommandResult.NeedsConfirmation ||
@@ -356,11 +364,23 @@ class CommandEngine(
             easterEggEngine.tryHandleNonCommandEgg(normalized, eggTracker)?.let { return it }
         }
 
-        // Score all definitions deterministically
-        val scored = registry.definitions
-            .map { def -> def to def.matchScore(normalized) }
+        // Score all definitions deterministically; resolve contextual follow-ups when direct score misses
+        var effectiveNormalized = normalized
+        var scored = registry.definitions
+            .map { def -> def to def.matchScore(effectiveNormalized) }
             .filter { it.second > 0 }
             .sortedByDescending { it.second }
+
+        if (scored.isEmpty()) {
+            val contextual = resolveContextualFollowUp(normalized)
+            if (contextual != null) {
+                effectiveNormalized = contextual
+                scored = registry.definitions
+                    .map { def -> def to def.matchScore(effectiveNormalized) }
+                    .filter { it.second > 0 }
+                    .sortedByDescending { it.second }
+            }
+        }
 
         val bestDef: CommandDefinition? = scored.firstOrNull()?.first
         if (bestDef == null) {
@@ -438,7 +458,7 @@ class CommandEngine(
 
         val ctx = ParsedCommandContext(
             rawInput = rawClause,
-            normalizedInput = normalized,
+            normalizedInput = effectiveNormalized,
             preferences = prefs,
             clarificationReply = answersSnapshot,
             confirmationGranted = confirmationGranted
@@ -449,11 +469,11 @@ class CommandEngine(
             bestDef.confirmationPolicy.requiresConfirmation(prefs.confirmationMode) &&
             bestDef.id != "finite_cancel"
 
-        if (needsConfirm && !isReadOnlyLookup(bestDef.id, normalized)) {
+        if (needsConfirm && !isReadOnlyLookup(bestDef.id, effectiveNormalized)) {
             val pending = PendingExecution(
                 commandId = bestDef.id,
                 displaySummary = "${bestDef.displayName}: \"$rawClause\"",
-                normalizedInput = normalized,
+                normalizedInput = effectiveNormalized,
                 confirmedAction = { bestDef.execute(ctx.copy(confirmationGranted = true)) }
             )
             sessionState.pendingConfirmation = pending
@@ -464,8 +484,154 @@ class CommandEngine(
         }
 
         val result = bestDef.execute(ctx)
+        recordExecutedCommandContext(bestDef.id, effectiveNormalized, result)
         recordInteractiveState(result)
         return result
+    }
+
+    private suspend fun recordExecutedCommandContext(
+        commandId: String,
+        normalizedInput: String,
+        result: CommandResult
+    ) {
+        if (result !is CommandResult.Success) return
+        if (commandId == "finite_cancel") return
+        sessionState.lastExecutedCommandId = commandId
+        sessionState.lastExecutedNormalizedInput = normalizedInput
+        if (commandId == "reminders") {
+            val isList = normalizedInput.contains("list") || normalizedInput.contains("show") || normalizedInput.contains("what are my")
+            val isCancel = normalizedInput.contains("cancel") || normalizedInput.contains("delete") || normalizedInput.contains("remove")
+            if (isCancel) {
+                sessionState.lastReminderTitle = null
+            } else if (!isList) {
+                sessionState.lastReminderTitle =
+                    sessionState.clarificationAnswers["reminder_title"]?.takeIf { it.isNotBlank() }
+                        ?: env.listReminders().lastOrNull()?.title
+            }
+        }
+    }
+
+    private suspend fun resolveContextualFollowUp(normalized: String): String? {
+        val lastId = sessionState.lastExecutedCommandId ?: return null
+        val s = stripContextualFillers(normalized)
+        if (s.isBlank()) return null
+
+        val nonRepeatableIds = setOf(
+            "make_call", "send_sms", "whatsapp_action", "reminders", "set_alarm", "set_timer"
+        )
+        if (s in setOf("again", "do it again", "do that again", "repeat", "repeat that", "one more time")) {
+            val prev = sessionState.lastExecutedNormalizedInput
+            if (!prev.isNullOrBlank() && lastId !in nonRepeatableIds) {
+                return prev
+            }
+        }
+
+        return when (lastId) {
+            "flashlight_on", "flashlight_off", "flashlight_toggle" -> when (s) {
+                "turn off", "turn it off", "switch off", "switch it off", "shut off", "shut it off",
+                "power off", "disable", "disable it", "off", "nox" -> "turn off flashlight"
+                "turn on", "turn it on", "turn it back on", "switch on", "switch it on", "switch it back on",
+                "enable", "enable it", "on", "back on", "lumos" -> "turn on flashlight"
+                "toggle", "toggle it", "switch", "switch it", "flip", "flip it" -> "toggle flashlight"
+                else -> null
+            }
+            "dnd_toggle" -> when (s) {
+                "turn off", "turn it off", "switch off", "switch it off", "disable", "disable it",
+                "off", "stop it" -> "turn off do not disturb"
+                "turn on", "turn it on", "turn it back on", "switch on", "switch it on",
+                "enable", "enable it", "on", "back on" -> "turn on do not disturb"
+                else -> null
+            }
+            "volume_control" -> {
+                val pctMatch = PERCENT_FOLLOW_UP_REGEX.matchEntire(s)
+                when {
+                    pctMatch != null -> "set volume to ${pctMatch.groupValues[1]}%"
+                    s in setOf(
+                        "turn up", "turn it up", "up", "louder", "make it louder", "higher",
+                        "increase", "increase it", "raise", "raise it", "more", "a bit louder", "little louder"
+                    ) -> "volume up"
+                    s in setOf(
+                        "turn down", "turn it down", "down", "lower", "lower it", "make it lower",
+                        "quieter", "make it quieter", "softer", "make it softer", "decrease",
+                        "decrease it", "less", "a bit quieter", "little quieter"
+                    ) -> "volume down"
+                    s in setOf("mute", "mute it", "silence", "silence it", "turn off", "turn it off", "off") -> "mute"
+                    s in setOf("unmute", "unmute it", "restore", "restore it", "turn on", "turn it on", "turn it back on", "on") -> "unmute"
+                    else -> null
+                }
+            }
+            "brightness_control" -> {
+                val pctMatch = PERCENT_FOLLOW_UP_REGEX.matchEntire(s)
+                when {
+                    pctMatch != null -> "set brightness to ${pctMatch.groupValues[1]}%"
+                    s in setOf("turn up", "turn it up", "up", "brighter", "make it brighter", "higher", "increase", "increase it", "more") ->
+                        "increase brightness"
+                    s in setOf(
+                        "turn down", "turn it down", "down", "dim", "dim it", "dimmer", "make it dimmer",
+                        "darker", "make it darker", "lower", "lower it", "decrease", "decrease it", "less"
+                    ) -> "decrease brightness"
+                    else -> null
+                }
+            }
+            "stopwatch_control" -> when (s) {
+                "stop it", "pause", "pause it", "halt" -> "stop stopwatch"
+                "lap", "lap it", "split", "mark" -> "lap stopwatch"
+                "reset", "reset it", "clear", "clear it" -> "reset stopwatch"
+                "start", "start it", "resume", "resume it", "continue" -> "start stopwatch"
+                else -> null
+            }
+            "set_timer" -> when (s) {
+                "cancel it", "stop it", "dismiss", "dismiss it", "clear it", "delete it", "turn it off", "turn off" ->
+                    "cancel timer"
+                else -> null
+            }
+            "reminders" -> when (s) {
+                "cancel it", "delete it", "remove it", "clear it", "undo", "undo it" -> {
+                    val title = sessionState.lastReminderTitle
+                    if (!title.isNullOrBlank()) "cancel reminder $title" else "list reminders"
+                }
+                "show them", "list them", "show all", "list all" -> "list reminders"
+                else -> null
+            }
+            "weather_check" -> {
+                val cityMatch = Regex("""^(?:what about|how about|and in|and for|in)\s+(.+)$""").matchEntire(s)
+                val target = cityMatch?.groupValues?.get(1)?.trim()
+                when {
+                    !target.isNullOrBlank() && target !in setOf("today", "tonight", "tomorrow") -> "weather in $target"
+                    s in setOf("today", "tonight", "tomorrow", "refresh", "update it", "check again") -> "weather"
+                    else -> null
+                }
+            }
+            else -> null
+        }
+    }
+
+    private fun stripContextualFillers(normalized: String): String {
+        var s = normalized.trim()
+        val prefixes = listOf(
+            "please ", "now ", "just ", "can you ", "could you ", "would you ", "ok ", "okay ", "go ahead and "
+        )
+        var changed = true
+        while (changed) {
+            changed = false
+            for (p in prefixes) {
+                if (s.startsWith(p)) {
+                    s = s.removePrefix(p).trim()
+                    changed = true
+                }
+            }
+        }
+        for (suf in listOf(" please", " now")) {
+            if (s != suf.trim() && s.endsWith(suf)) {
+                s = s.removeSuffix(suf).trim()
+            }
+        }
+        return s
+    }
+
+    private companion object {
+        val PERCENT_FOLLOW_UP_REGEX =
+            Regex("""^(?:(?:set|make|change|turn|put)\s+(?:it\s+)?)?(?:to\s+)?(\d{1,3})\s*(?:%|percent)?$""")
     }
 
     private fun isLikelySearchQuery(rawClause: String, normalized: String): Boolean {

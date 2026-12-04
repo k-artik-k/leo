@@ -304,34 +304,36 @@ class LeoTtsManager(private val context: Context) {
 
     fun refreshVoicesAndEngines() {
         val tts = androidTts ?: return
-        val engList = runCatching { tts.engines }.getOrNull().orEmpty().map {
-            SystemTtsEngineInfo(it.name, it.label)
-        }
-        _engines.value = engList
-
-        val voiceList = runCatching { tts.voices }.getOrNull().orEmpty()
-            .filter { it.locale != null }
-            .map { v ->
-                SystemTtsVoiceInfo(
-                    name = v.name,
-                    localeTag = v.locale.toLanguageTag(),
-                    localeDisplay = v.locale.getDisplayName(Locale.getDefault()),
-                    isOffline = !v.isNetworkConnectionRequired,
-                    genderLabel = extractReliableGenderOrNull(v)
-                )
+        scope.launch(Dispatchers.IO) {
+            val engList = runCatching { tts.engines }.getOrNull().orEmpty().map {
+                SystemTtsEngineInfo(it.name, it.label)
             }
-            .sortedWith(
-                compareByDescending<SystemTtsVoiceInfo> { it.localeTag.startsWith("en") }
-                    .thenByDescending { it.isOffline }
-                    .thenBy { it.localeTag }
-                    .thenBy { it.name }
-            )
-        _voices.value = voiceList
-        val offlineEnCount = voiceList.count { it.isOffline && it.localeTag.startsWith("en") }
-        _statusText.value = if (voiceList.isEmpty()) {
-            "No voices exposed by current Android TTS engine."
-        } else {
-            "Ready • ${voiceList.size} system voices ($offlineEnCount offline English)"
+            _engines.value = engList
+
+            val voiceList = runCatching { tts.voices }.getOrNull().orEmpty()
+                .filter { it.locale != null }
+                .map { v ->
+                    SystemTtsVoiceInfo(
+                        name = v.name,
+                        localeTag = v.locale.toLanguageTag(),
+                        localeDisplay = v.locale.getDisplayName(Locale.getDefault()),
+                        isOffline = !v.isNetworkConnectionRequired,
+                        genderLabel = extractReliableGenderOrNull(v)
+                    )
+                }
+                .sortedWith(
+                    compareByDescending<SystemTtsVoiceInfo> { it.localeTag.startsWith("en") }
+                        .thenByDescending { it.isOffline }
+                        .thenBy { it.localeTag }
+                        .thenBy { it.name }
+                )
+            _voices.value = voiceList
+            val offlineEnCount = voiceList.count { it.isOffline && it.localeTag.startsWith("en") }
+            _statusText.value = if (voiceList.isEmpty()) {
+                "No voices exposed by current Android TTS engine."
+            } else {
+                "Ready • ${voiceList.size} system voices ($offlineEnCount offline English)"
+            }
         }
     }
 

@@ -58,9 +58,7 @@ class AssistantSheetActivity : ComponentActivity() {
         lifecycleScope.launch {
             app.commandEnvironment.uiEvents.collect { evt ->
                 if (evt == AndroidCommandEnvironment.EVENT_SEARCH_SCREEN) {
-                    ScreenSearchBridge.setCapturing(true)
-                    finish()
-                    startActivity(Intent(this@AssistantSheetActivity, ScreenSearchActivity::class.java))
+                    launchSearchScreenAndFinish(app)
                 }
             }
         }
@@ -136,12 +134,8 @@ class AssistantSheetActivity : ComponentActivity() {
                             finish()
                         },
                         onSearchScreen = {
-                            ScreenSearchBridge.setCapturing(true)
                             coordinator.endSession()
-                            finish()
-                            startActivity(Intent(this@AssistantSheetActivity, ScreenSearchActivity::class.java).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            })
+                            launchSearchScreenAndFinish(app)
                         },
                         onOpenLensOcr = {
                             coordinator.endSession()
@@ -168,6 +162,18 @@ class AssistantSheetActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun launchSearchScreenAndFinish(app: LeoApplication) {
+        ScreenSearchBridge.setCapturing(true)
+        app.sessionCoordinator.onRequestDismissSurface = null
+        startActivity(Intent(this, ScreenSearchActivity::class.java).apply {
+            putExtra(ScreenSearchActivity.EXTRA_PRE_CAPTURE_DELAY_MS, 280L)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        })
+        finish()
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, 0)
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -15,9 +15,12 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -48,6 +51,7 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import app.leo.assistant.LeoApplication
 import app.leo.assistant.R
+import app.leo.assistant.core.command.AndroidCommandEnvironment
 import app.leo.assistant.ocr.ScreenSearchActivity
 import app.leo.assistant.ocr.ScreenSearchBridge
 import app.leo.assistant.reminders.LeoNotificationChannels
@@ -87,7 +91,7 @@ class FloatingAssistantOverlayService :
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var windowManager: WindowManager
 
-    private var bubbleView: ComposeView? = null
+    private var bubbleView: View? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var panelView: ComposeView? = null
     private var panelParams: WindowManager.LayoutParams? = null
@@ -152,6 +156,13 @@ class FloatingAssistantOverlayService :
                 }
             }
         }
+        serviceScope.launch {
+            app.commandEnvironment.uiEvents.collect { evt ->
+                if (evt == AndroidCommandEnvironment.EVENT_SEARCH_SCREEN && panelView != null) {
+                    launchSearchScreenFromOverlay(app)
+                }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -204,34 +215,50 @@ class FloatingAssistantOverlayService :
             y = resources.displayMetrics.heightPixels / 2
         }
 
-        val view = ComposeView(this).apply {
+        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop.coerceAtLeast(16)
+        val view = object : FrameLayout(this) {
+            override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean = true
+        }.apply {
             setViewTreeLifecycleOwner(this@FloatingAssistantOverlayService)
             setViewTreeViewModelStoreOwner(this@FloatingAssistantOverlayService)
             setViewTreeSavedStateRegistryOwner(this@FloatingAssistantOverlayService)
-            setContent {
-                val livePrefs by (application as LeoApplication).preferencesRepository.preferences
-                    .collectAsStateWithLifecycle(prefs)
-                LeoTheme(prefs = livePrefs) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .alpha(livePrefs.shortcutOpacity),
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface,
-                        shadowElevation = 6.dp
-                    ) {
-                        Box(
+
+            val composeView = ComposeView(this@FloatingAssistantOverlayService).apply {
+                setViewTreeLifecycleOwner(this@FloatingAssistantOverlayService)
+                setViewTreeViewModelStoreOwner(this@FloatingAssistantOverlayService)
+                setViewTreeSavedStateRegistryOwner(this@FloatingAssistantOverlayService)
+                setContent {
+                    val livePrefs by (application as LeoApplication).preferencesRepository.preferences
+                        .collectAsStateWithLifecycle(prefs)
+                    LeoTheme(prefs = livePrefs) {
+                        Surface(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                                .background(MaterialTheme.colorScheme.surface, CircleShape),
-                            contentAlignment = Alignment.Center
+                                .alpha(livePrefs.shortcutOpacity),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface,
+                            shadowElevation = 6.dp
                         ) {
-                            LeoBrandMark(size = (livePrefs.shortcutSizeDp * 0.6f).dp)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                                    .background(MaterialTheme.colorScheme.surface, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                LeoBrandMark(size = (livePrefs.shortcutSizeDp * 0.6f).dp)
+                            }
                         }
                     }
                 }
             }
+            addView(
+                composeView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
 
             var startRawX = 0f
             var startRawY = 0f
@@ -240,7 +267,7 @@ class FloatingAssistantOverlayService :
             var moved = false
 
             setOnTouchListener { _, event ->
-                when (event.action) {
+                when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         startRawX = event.rawX
                         startRawY = event.rawY
@@ -252,10 +279,12 @@ class FloatingAssistantOverlayService :
                     MotionEvent.ACTION_MOVE -> {
                         val dx = (event.rawX - startRawX).toInt()
                         val dy = (event.rawY - startRawY).toInt()
-                        if (abs(dx) > 8 || abs(dy) > 8) moved = true
-                        params.x = (startX + dx).coerceIn(0, displayWidth - params.width)
-                        params.y = (startY + dy).coerceIn(80, resources.displayMetrics.heightPixels - params.height - 80)
-                        runCatching { windowManager.updateViewLayout(this, params) }
+                        if (abs(dx) > touchSlop || abs(dy) > touchSlop) moved = true
+                        if (moved) {
+                            params.x = (startX + dx).coerceIn(0, displayWidth - params.width)
+                            params.y = (startY + dy).coerceIn(80, resources.displayMetrics.heightPixels - params.height - 80)
+                            runCatching { windowManager.updateViewLayout(this, params) }
+                        }
                         true
                     }
                     MotionEvent.ACTION_UP -> {
@@ -272,6 +301,7 @@ class FloatingAssistantOverlayService :
                         }
                         true
                     }
+                    MotionEvent.ACTION_CANCEL -> true
                     else -> false
                 }
             }
@@ -369,37 +399,24 @@ class FloatingAssistantOverlayService :
                         onCancel = { coordinator.cancelPending() },
                         onActionClick = { msgId, act -> coordinator.executeActionButton(act, msgId) },
                         onRequestPermissions = { _, _ ->
-                            hidePanel()
                             startActivity(Intent(this@FloatingAssistantOverlayService, AssistantSheetActivity::class.java).apply {
                                 action = AssistantSheetActivity.ACTION_SUMMON
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             })
+                            hidePanelAfterLaunch()
                         },
                         onExpandToFullscreen = {
-                            hidePanel()
                             startActivity(Intent(this@FloatingAssistantOverlayService, MainActivity::class.java).apply {
                                 putExtra(MainActivity.EXTRA_OPEN_ASSISTANT_SESSION, true)
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             })
+                            hidePanelAfterLaunch()
                         },
                         onSearchScreen = {
-                            // Keep floating bubble completely out of screen capture before starting ScreenSearchActivity
-                            ScreenSearchBridge.setCapturing(true)
-                            val capIntent = Intent(this@FloatingAssistantOverlayService, ScreenSearchActivity::class.java).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            coordinator.endSession()
-                            hidePanel(restoreBubble = false)
-                            startActivity(capIntent)
+                            launchSearchScreenFromOverlay(app)
                         },
                         onOpenLensOcr = {
-                            ScreenSearchBridge.setCapturing(true)
-                            val capIntent = Intent(this@FloatingAssistantOverlayService, ScreenSearchActivity::class.java).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            coordinator.endSession()
-                            hidePanel(restoreBubble = false)
-                            startActivity(capIntent)
+                            launchSearchScreenFromOverlay(app)
                         },
                         quickSuggestions = suggestions,
                         onCollapseOrDismiss = {
@@ -442,6 +459,33 @@ class FloatingAssistantOverlayService :
                 coordinator.startListeningIfPermitted()
             }
         }
+    }
+
+    private fun launchSearchScreenFromOverlay(app: LeoApplication) {
+        ScreenSearchBridge.setCapturing(true)
+        app.sessionCoordinator.endSession()
+        val capIntent = Intent(this, ScreenSearchActivity::class.java).apply {
+            putExtra(ScreenSearchActivity.EXTRA_PRE_CAPTURE_DELAY_MS, 320L)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        }
+        // Start ScreenSearchActivity while panelView (TYPE_APPLICATION_OVERLAY) is still attached
+        // so Android 14+ BAL permits the launch, then remove panelView well before capture starts.
+        val launched = runCatching {
+            startActivity(capIntent)
+            true
+        }.getOrDefault(false)
+        if (launched) {
+            hidePanelAfterLaunch(restoreBubble = false, delayMs = 80L)
+        } else {
+            ScreenSearchBridge.setCapturing(false)
+            hidePanel(restoreBubble = false)
+        }
+    }
+
+    private fun hidePanelAfterLaunch(restoreBubble: Boolean = true, delayMs: Long = 80L) {
+        Handler(Looper.getMainLooper()).postDelayed({
+            hidePanel(restoreBubble = restoreBubble)
+        }, delayMs)
     }
 
     private fun hidePanel(restoreBubble: Boolean = true) {

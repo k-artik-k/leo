@@ -187,7 +187,7 @@ class LeoPermissionManager(private val context: Context) {
             PermissionType.NOTIFICATIONS -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
                 putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
             }
-            PermissionType.SCREEN_SEARCH_ACCESSIBILITY -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            PermissionType.SCREEN_SEARCH_ACCESSIBILITY -> LeoScreenAccessibilityService.createSettingsIntent(context)
             else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
         }.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

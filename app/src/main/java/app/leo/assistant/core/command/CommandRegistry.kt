@@ -483,7 +483,7 @@ class CommandRegistry(
                 val action = when {
                     s.contains("reset") || s.contains("clear") -> StopwatchAction.RESET
                     s.contains("lap") -> StopwatchAction.LAP
-                    s.contains("stop") || s.contains("pause") -> StopwatchAction.STOP
+                    Regex("""\b(stop|pause)\b""").containsMatchIn(s) -> StopwatchAction.STOP
                     else -> StopwatchAction.START
                 }
                 CommandResult.Success(env.controlStopwatch(action))

@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -28,6 +29,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,6 +53,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -62,6 +65,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationCompat
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.leo.assistant.LeoApplication
 import app.leo.assistant.R
@@ -111,11 +117,7 @@ object ScreenSearchBridge {
     fun setAssistScreenshot(rawBitmap: Bitmap?) {
         clearAssistScreenshot()
         if (rawBitmap == null || rawBitmap.isRecycled) return
-        val software = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && rawBitmap.config == Bitmap.Config.HARDWARE) {
-            runCatching { rawBitmap.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
-        } else {
-            runCatching { rawBitmap.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
-        } ?: return
+        val software = runCatching { rawBitmap.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull() ?: return
         assistBitmap = software
         assistBitmapCapturedAtMs = System.currentTimeMillis()
     }
@@ -245,14 +247,25 @@ class LeoScreenAccessibilityService : AccessibilityService() {
         fun instance(): LeoScreenAccessibilityService? = instanceRef?.get()
 
         fun isConnected(): Boolean = instanceRef?.get() != null
+
+        fun createSettingsIntent(context: Context): Intent {
+            val compName = ComponentName(context, LeoScreenAccessibilityService::class.java).flattenToString()
+            val args = Bundle().apply {
+                putString(":settings:fragment_args_key", compName)
+            }
+            return Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                putExtra(":settings:fragment_args_key", compName)
+                putExtra(":settings:show_fragment_args", args)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
     }
 }
 
 /**
  * Android 14 mediaProjection foreground service.
  * Keeps a single VirtualDisplay alive with `surface = null` when idle so subsequent
- * "Search screen" taps snap immediately via surface re-attachment without killing the
- * Android 14 MediaProjection session or re-prompting "Start now?".
+ * "Search screen" taps can re-attach without releasing the display.
  */
 class ScreenCaptureService : Service() {
 
@@ -354,7 +367,7 @@ class ScreenCaptureService : Service() {
         val notification = NotificationCompat.Builder(this, LeoNotificationChannels.CHANNEL_SERVICES)
             .setSmallIcon(R.drawable.ic_leo_shortcut)
             .setContentTitle("Leo Search Screen Ready")
-            .setContentText("Tap Stop anytime to end quick screen capture")
+            .setContentText("Tap Stop anytime to end screen capture")
             .setOngoing(true)
             .addAction(0, "Stop", stopPending)
             .build()
@@ -383,7 +396,6 @@ class ScreenCaptureService : Service() {
 
     private fun ensureReaderAndDisplay(projection: MediaProjection, width: Int, height: Int, density: Int): ImageReader? {
         if (reusableReader != null && readerWidth == width && readerHeight == height && reusableDisplay != null) {
-            // Drain any stale queued frame before arming the next capture
             runCatching {
                 while (true) {
                     val stale = reusableReader?.acquireLatestImage() ?: break
@@ -422,7 +434,6 @@ class ScreenCaptureService : Service() {
                 null
             } finally {
                 image.close()
-                // Detach surface instead of releasing VirtualDisplay so Android 14 keeps MediaProjection alive!
                 runCatching { reusableDisplay?.surface = null }
             }
 
@@ -524,6 +535,8 @@ class ScreenCaptureService : Service() {
         awaitingFrame = true
         runCatching {
             reusableDisplay?.surface = reader.surface
+            // Trigger fresh frame composite even on completely static screens
+            reusableDisplay?.resize(width, height, density)
         }.onFailure {
             awaitingFrame = false
             timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -589,11 +602,10 @@ class ScreenCaptureService : Service() {
 
 /**
  * Classic Google Assistant "Search screen":
- * Priority order:
- * 1) System Assistant screenshot (`VoiceInteractionSession.onHandleScreenshot`) — zero prompt
- * 2) Optional Accessibility screenshot (`LeoScreenAccessibilityService`) — zero prompt
- * 3) Active session `MediaProjection` reusable `VirtualDisplay` — zero re-prompt
- * 4) Initial OS `MediaProjection` consent prompt
+ * 1) Assistant OS screenshot (when invoked via Digital Assistant) -> instant zero prompt
+ * 2) Leo Instant Screen Search Accessibility Service -> instant zero prompt everywhere
+ * 3) Active session MediaProjection reuse -> instant zero re-prompt
+ * 4) Clear one-time Accessibility setup card or per-session OS consent
  */
 class ScreenSearchActivity : ComponentActivity() {
 
@@ -614,9 +626,27 @@ class ScreenSearchActivity : ComponentActivity() {
 
         setContent {
             val prefs by app.preferencesRepository.preferences.collectAsStateWithLifecycle(LeoPreferences())
+            val lifecycleOwner = LocalLifecycleOwner.current
             var errorMessage by remember { mutableStateOf<String?>(null) }
+            var showDirectSetupSheet by remember { mutableStateOf(false) }
+            var openedAccessibilityForSetup by remember { mutableStateOf(false) }
             var requestAttempt by remember { mutableIntStateOf(0) }
             val extTrigger = triggerSignal.intValue
+
+            DisposableEffect(lifecycleOwner) {
+                val obs = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME && openedAccessibilityForSetup) {
+                        openedAccessibilityForSetup = false
+                        if (LeoScreenAccessibilityService.isConnected()) {
+                            showDirectSetupSheet = false
+                            errorMessage = null
+                            requestAttempt++
+                        }
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(obs)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+            }
 
             lateinit var launchConsentPrompt: () -> Unit
 
@@ -658,6 +688,7 @@ class ScreenSearchActivity : ComponentActivity() {
             }
 
             launchConsentPrompt = {
+                showDirectSetupSheet = false
                 val capIntent = mpm?.createScreenCaptureIntent()
                 if (capIntent != null) {
                     captureLauncher.launch(capIntent)
@@ -669,8 +700,9 @@ class ScreenSearchActivity : ComponentActivity() {
 
             LaunchedEffect(requestAttempt, extTrigger) {
                 ScreenSearchBridge.setCapturing(true)
+                val preDelayMs = intent?.getLongExtra(EXTRA_PRE_CAPTURE_DELAY_MS, 240L) ?: 240L
 
-                // 1. VoiceInteractionSession OS-supplied screenshot (if available) -> instant zero prompt
+                // 1. VoiceInteractionSession OS screenshot -> instant zero prompt
                 val assistBmp = ScreenSearchBridge.consumeRecentAssistScreenshot()
                 if (assistBmp != null) {
                     val uri = ScreenSearchBridge.saveBitmapForLens(this@ScreenSearchActivity, assistBmp)
@@ -688,12 +720,16 @@ class ScreenSearchActivity : ComponentActivity() {
                     }
                 }
 
-                // 2. Enabled Accessibility takeScreenshot() (Android 11+) -> instant zero prompt
+                // 2. Enabled Accessibility takeScreenshot() (Android 11+) -> instant zero prompt without losing foreground BAL
                 val accService = LeoScreenAccessibilityService.instance()
                 if (accService != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    runCatching { moveTaskToBack(true) }
-                    delay(340L)
-                    val snapRes = accService.captureBitmap()
+                    delay(preDelayMs)
+                    var snapRes = accService.captureBitmap()
+                    if (snapRes.isFailure) {
+                        // Android rate-limits consecutive takeScreenshot() calls (~1s interval); retry once cleanly
+                        delay(750L)
+                        snapRes = accService.captureBitmap()
+                    }
                     val bmp = snapRes.getOrNull()
                     if (bmp != null) {
                         val uri = ScreenSearchBridge.saveBitmapForLens(this@ScreenSearchActivity, bmp)
@@ -701,14 +737,24 @@ class ScreenSearchActivity : ComponentActivity() {
                         ScreenSearchBridge.setCapturing(false)
                         if (uri != null) {
                             val (ok, msg) = app.searchExecutor.searchImageInGoogleLens(uri, callerContext = this@ScreenSearchActivity)
-                            if (ok) {
+                            val finalOk = if (!ok) {
+                                app.searchExecutor.searchImageInGoogleLens(uri, callerContext = accService).first
+                            } else true
+                            if (finalOk) {
                                 finishAndRemoveTask()
                                 return@LaunchedEffect
                             } else {
                                 errorMessage = msg
                                 return@LaunchedEffect
                             }
+                        } else {
+                            errorMessage = "Could not save screen snapshot."
+                            return@LaunchedEffect
                         }
+                    } else {
+                        ScreenSearchBridge.setCapturing(false)
+                        errorMessage = snapRes.exceptionOrNull()?.message ?: "Screen capture failed. Try again."
+                        return@LaunchedEffect
                     }
                 }
 
@@ -719,7 +765,12 @@ class ScreenSearchActivity : ComponentActivity() {
                             ScreenSearchBridge.setCapturing(false)
                             finishAndRemoveTask()
                         } else if (result.projectionExpired) {
-                            launchConsentPrompt()
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !LeoScreenAccessibilityService.isConnected()) {
+                                ScreenSearchBridge.setCapturing(false)
+                                showDirectSetupSheet = true
+                            } else {
+                                launchConsentPrompt()
+                            }
                         } else {
                             ScreenSearchBridge.setCapturing(false)
                             errorMessage = result.error ?: "Could not capture screen."
@@ -739,8 +790,88 @@ class ScreenSearchActivity : ComponentActivity() {
                     } else {
                         launchConsentPrompt()
                     }
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    // Offer one-time zero-"OK" setup first so Android doesn't prompt on every press
+                    ScreenSearchBridge.setCapturing(false)
+                    showDirectSetupSheet = true
                 } else {
                     launchConsentPrompt()
+                }
+            }
+
+            if (showDirectSetupSheet && errorMessage == null) {
+                LeoTheme(prefs = prefs) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .navigationBarsPadding()
+                            .imePadding(),
+                        contentAlignment = Alignment.BottomCenter
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            shadowElevation = 10.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(18.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Direct Search Screen", style = MaterialTheme.typography.titleLarge)
+                                    IconButton(onClick = { finishAndRemoveTask() }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Close")
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Turn on Leo Instant Screen Search once so you never press OK again.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(14.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(onClick = {
+                                        openedAccessibilityForSetup = true
+                                        runCatching {
+                                            startActivity(LeoScreenAccessibilityService.createSettingsIntent(this@ScreenSearchActivity))
+                                        }
+                                    }) {
+                                        Text("Enable Direct Search")
+                                    }
+                                    OutlinedButton(onClick = { launchConsentPrompt() }) {
+                                        Text("Use Once")
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = "Greyed out? Tap here for App Info -> Allow restricted settings",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.clickable {
+                                        openedAccessibilityForSetup = true
+                                        runCatching {
+                                            startActivity(
+                                                Intent(
+                                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                    Uri.parse("package:$packageName")
+                                                ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                                            )
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -793,14 +924,12 @@ class ScreenSearchActivity : ComponentActivity() {
                                     }
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !LeoScreenAccessibilityService.isConnected()) {
                                         OutlinedButton(onClick = {
+                                            openedAccessibilityForSetup = true
                                             runCatching {
-                                                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                })
+                                                startActivity(LeoScreenAccessibilityService.createSettingsIntent(this@ScreenSearchActivity))
                                             }
-                                            finishAndRemoveTask()
                                         }) {
-                                            Text("No-Prompt Setup")
+                                            Text("Enable Direct Search")
                                         }
                                     }
                                     OutlinedButton(onClick = {
@@ -823,5 +952,9 @@ class ScreenSearchActivity : ComponentActivity() {
             ScreenSearchBridge.setCapturing(false)
         }
         super.onDestroy()
+    }
+
+    companion object {
+        const val EXTRA_PRE_CAPTURE_DELAY_MS = "extra_pre_capture_delay_ms"
     }
 }
