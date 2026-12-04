@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">Leo</string>
+    <string name="app_full_name">Leo Assistant</string>
+    <string name="assist_label">Ask Leo</string>
+    <string name="shortcut_ask_leo_short">Ask Leo</string>
+    <string name="shortcut_ask_leo_long">Summon Leo Assistant</string>
+    <string name="shortcut_scan_ocr_short">Scan text</string>
+    <string name="shortcut_scan_ocr_long">Scan text offline with Leo OCR</string>
+    <string name="quick_settings_tile_label">Ask Leo</string>
+    <string name="notification_channel_reminders_name">Leo Reminders</string>
+    <string name="notification_channel_reminders_desc">Local scheduled reminders created with Leo</string>
+    <string name="notification_channel_service_name">Leo Overlay &amp; Voice</string>
+    <string name="notification_channel_service_desc">Active floating shortcut or opt-in local wake-word status</string>
+    <string name="recognition_service_label">Leo Offline Speech Recognition</string>
+    <string name="notification_listener_label">Leo On-Demand Notification Reader</string>
+    <string name="accessibility_screen_search_label">Leo Instant Screen Search</string>
+    <string name="accessibility_screen_search_desc">Captures a single screen frame strictly when you tap Search screen and sends it directly to Google Lens. Zero background reading or logging.</string>
+</resources>

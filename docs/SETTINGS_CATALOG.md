@@ -1,0 +1,21 @@
+# Leo Assistant — Settings Centre Specification
+
+Every setting below is backed by `DataStore<Preferences>` (`LeoPreferencesRepository`) and wired to live runtime behavior.
+
+## Searchable Settings Index
+Users can search across all 11 categories from the top of Settings to jump straight to any preference or toggle.
+
+## Categories
+1. **General**: Assistant display name, Start screen (Home / Search / Explore), Auto-listen when summoned, Auto-dismiss after response, Auto-dismiss delay slider, Show recognized speech, Show response text, Speak responses aloud, Confirmation policy (Sensitive only / Always confirm / Minimal), Reset preferences, Clear Easter egg progress, About Leo.
+2. **Appearance**: Theme mode (System / Light / Dark / AMOLED Black), Accent color palette, Dynamic Material You toggle (API 31+), Typography scale, UI density (Compact / Standard / Comfortable), Animation intensity, Reduced motion, Listening animation style (Classic Bars / Pulse Ring / Minimal Line), Speaking animation style, Sound effects, Haptic feedback, Live appearance preview.
+3. **Floating Window**: Enable floating shortcut bubble, Enable compact floating assistant panel, Overlay permission status & deep-link, Shortcut size, Shortcut opacity, Preferred edge (Left / Right), Edge snapping, Auto-hide when fullscreen/in-app, Auto-dismiss timeout, Expand on upward drag, Collapse on downward drag, Keep compact panel visible during quick operations, Reset floating settings.
+4. **Voice & Speech (Input & Output)**:
+   - *Speech Recognition*: Engine selector (Vosk Local Offline / Android On-Device SpeechRecognizer), English dialect/model status, Download Android on-device English pack button (API 33+), Listening timeout, Partial transcription toggle, Live Microphone Test, Offline Recognition Test.
+   - *Text-to-Speech*: TTS Backend (Android System TTS / Local Leo Piper Voice Packs), Installed system TTS engine selector, Verified offline/online voice selector (never labels gender without reliable engine metadata), Voice pack downloader (`amy-low` Female MIT, `danny-low` Male MIT, `lessac-low` Female MIT), Voice Preview button, Pitch slider, Speaking rate slider, Volume slider, Pronunciation dictionary toggles (e.g., `km/h` -> "kilometers per hour"), Restore defaults.
+5. **Activation**: Manual / App Icon activation, Default Assistant Role (`ROLE_ASSISTANT`) status & request button, Quick Settings tile instructions, Optional foreground Hey Leo wake word (OFF by default, explicit privacy & Android 14 microphone FGS warning), Wake word status, Test activation.
+6. **Search & Browser**: Search provider (Google default / Bing / DuckDuckGo / Brave Search / Custom URL template), Installed browser discovery selector (System Default / App Chooser / detected Chrome, Brave, Firefox, Tor Browser, etc. — with explicit disclaimer on Tor routing scope), Google Lens test & OCR fallback preference.
+7. **Commands & Shortcuts**: Category browser, Per-command enable/disable switches (safety & privacy guards locked), Custom command aliases editor, Favorite quick commands on Home, Confirmation override behavior.
+8. **Privacy & Permissions**: Live status dashboard for Microphone, Contacts, Phone/Call, SMS capability, Location, Camera, Notifications (`POST_NOTIFICATIONS`), Notification Listener, Overlay (`SYSTEM_ALERT_WINDOW`), Do Not Disturb policy, Modify System Settings (`WRITE_SETTINGS`), Exact Alarms (`SCHEDULE_EXACT_ALARM`) — each with purpose, dependent features, status badge, and grant/manage action.
+9. **Easter Eggs**: Enable/disable Easter eggs toggle, Discovery sound toggle, Discovery collection stats, Reset discovery progress.
+10. **Notifications & Reminders**: Notification style (Standard / High priority), Sound toggle, Vibration toggle, Lock-screen visibility (Public / Private / Secret), Send test reminder notification, Exact vs. Approximate alarm capability status.
+11. **Performance & Diagnostics**: App version, Android SDK & device/OEM info, Speech engine status, TTS engine status, OCR engine readiness, Local model disk usage breakdown, Clear cached temp audio/image files, Export privacy-scrubbed diagnostic JSON/text report (excludes transcripts, contacts, notifications, and private commands).

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="ocr_captures" path="ocr/" />
+    <cache-path name="screen_search" path="screen_search/" />
+    <cache-path name="diagnostics" path="diagnostics/" />
+</paths>

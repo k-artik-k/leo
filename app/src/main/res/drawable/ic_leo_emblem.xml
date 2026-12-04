@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Original geometric Leo crest: midnight navy canvas + electric cobalt acoustic shield + cyan wave + gold spark -->
+    <path
+        android:fillColor="#1E40AF"
+        android:pathData="M54,24 C70.57,24 84,37.43 84,54 C84,70.57 70.57,84 54,84 C37.43,84 24,70.57 24,54 C24,37.43 37.43,24 54,24 Z" />
+    <!-- Sleek angular Leo 'L' acoustic monogram -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M41,37 L49,37 L49,61 L68,61 L68,69 L41,69 Z" />
+    <!-- Cyan sonic wave arc -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M56,42 C63.73,42 70,48.27 70,56 L63.5,56 C63.5,51.86 60.14,48.5 56,48.5 Z" />
+    <!-- Warm amber compass spark -->
+    <path
+        android:fillColor="#FBBF24"
+        android:pathData="M67,35 L69.2,40.8 L75,43 L69.2,45.2 L67,51 L64.8,45.2 L59,43 L64.8,40.8 Z" />
+</vector>
