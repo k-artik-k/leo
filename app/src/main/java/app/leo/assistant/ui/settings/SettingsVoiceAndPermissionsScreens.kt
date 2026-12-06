@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
@@ -78,6 +78,7 @@ import app.leo.assistant.storage.SpeechEnginePreference
 import app.leo.assistant.storage.TtsBackendPreference
 import app.leo.assistant.ui.assistant.AssistantSheetActivity
 import app.leo.assistant.ui.components.LeoListeningIndicator
+import app.leo.assistant.ui.theme.LeoControlShape
 import app.leo.assistant.ui.theme.LocalLeoMetrics
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -161,8 +162,10 @@ fun VoiceAndSpeechSettingsScreen(
 
         // Offline model status block
         Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            shape = LeoControlShape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            tonalElevation = 0.dp,
             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
@@ -187,10 +190,14 @@ fun VoiceAndSpeechSettingsScreen(
                 )
                 if (speechCoordinator.isAndroidOnDeviceAvailable()) {
                     Spacer(modifier = Modifier.height(6.dp))
-                    OutlinedButton(onClick = {
-                        val (_, msg) = speechCoordinator.triggerAndroidModelDownload(prefs.speechLocaleTag)
-                        modelDownloadMsg = msg
-                    }) {
+                    OutlinedButton(
+                        onClick = {
+                            val (_, msg) = speechCoordinator.triggerAndroidModelDownload(prefs.speechLocaleTag)
+                            modelDownloadMsg = msg
+                        },
+                        shape = LeoControlShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
                         Text("Download System Offline Pack")
                     }
                 }
@@ -217,14 +224,13 @@ fun VoiceAndSpeechSettingsScreen(
 
         // Live Mic & Offline Recognition Test
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = LeoControlShape,
             color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
-                .padding(12.dp)
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            tonalElevation = 0.dp,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Column {
+            Column(modifier = Modifier.padding(12.dp)) {
                 Text("Microphone & Offline Recognition Test", style = MaterialTheme.typography.titleMedium)
                 Spacer(modifier = Modifier.height(6.dp))
                 val isTestListening = listenState is SpeechListenState.Listening || listenState is SpeechListenState.InitializingModel
@@ -247,21 +253,24 @@ fun VoiceAndSpeechSettingsScreen(
                 Text(statusMsg, style = MaterialTheme.typography.bodyMedium)
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
-                        if (isTestListening) {
-                            speechCoordinator.stopListening()
-                        } else if (permissionManager.isGranted(PermissionType.MICROPHONE)) {
-                            runningOfflineTest = true
-                            speechCoordinator.startListening(
-                                preferredEngine = prefs.speechEngine,
-                                localeTag = prefs.speechLocaleTag,
-                                timeoutSec = prefs.listeningTimeoutSec,
-                                showPartial = true
-                            )
-                        } else {
-                            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        }
-                    }) {
+                    Button(
+                        onClick = {
+                            if (isTestListening) {
+                                speechCoordinator.stopListening()
+                            } else if (permissionManager.isGranted(PermissionType.MICROPHONE)) {
+                                runningOfflineTest = true
+                                speechCoordinator.startListening(
+                                    preferredEngine = prefs.speechEngine,
+                                    localeTag = prefs.speechLocaleTag,
+                                    timeoutSec = prefs.listeningTimeoutSec,
+                                    showPartial = true
+                                )
+                            } else {
+                                micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        shape = LeoControlShape
+                    ) {
                         Text(if (isTestListening) "Stop Test" else "Test Offline Speech")
                     }
                 }
@@ -315,7 +324,7 @@ fun VoiceAndSpeechSettingsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(LeoControlShape)
                             .clickable {
                                 scope.launch { onUpdatePrefs { it.copy(ttsVoiceName = v.name) } }
                             }
@@ -353,16 +362,16 @@ fun VoiceAndSpeechSettingsScreen(
                 val state = packStates[pack.id] ?: VoicePackInstallState.NotInstalled
                 val isSelected = prefs.localVoicePackId == pack.id
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = LeoControlShape,
                     color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                    ),
+                    tonalElevation = 0.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 4.dp)
-                        .border(
-                            1.dp,
-                            if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                            RoundedCornerShape(12.dp)
-                        )
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Row(
@@ -380,25 +389,32 @@ fun VoiceAndSpeechSettingsScreen(
                             }
                             when (state) {
                                 is VoicePackInstallState.NotInstalled -> {
-                                    OutlinedButton(onClick = {
-                                        scope.launch { ttsManager.voicePackManager.downloadAndInstall(pack) }
-                                    }) { Text("Download") }
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch { ttsManager.voicePackManager.downloadAndInstall(pack) }
+                                        },
+                                        shape = LeoControlShape,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                    ) { Text("Download") }
                                 }
                                 is VoicePackInstallState.Downloading -> {
                                     Text("${(state.progressFraction * 100).toInt()}%", style = MaterialTheme.typography.labelLarge)
                                 }
                                 is VoicePackInstallState.Installed -> {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        FilledTonalButton(onClick = {
-                                            scope.launch {
-                                                onUpdatePrefs {
-                                                    it.copy(
-                                                        ttsBackend = TtsBackendPreference.LOCAL_PIPER_PACK,
-                                                        localVoicePackId = pack.id
-                                                    )
+                                        FilledTonalButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    onUpdatePrefs {
+                                                        it.copy(
+                                                            ttsBackend = TtsBackendPreference.LOCAL_PIPER_PACK,
+                                                            localVoicePackId = pack.id
+                                                        )
+                                                    }
                                                 }
-                                            }
-                                        }) { Text(if (isSelected) "Active" else "Use") }
+                                            },
+                                            shape = LeoControlShape
+                                        ) { Text(if (isSelected) "Active" else "Use") }
                                         IconButton(onClick = {
                                             ttsManager.voicePackManager.deletePack(pack.id)
                                             if (isSelected) {
@@ -410,9 +426,13 @@ fun VoiceAndSpeechSettingsScreen(
                                     }
                                 }
                                 is VoicePackInstallState.Error -> {
-                                    OutlinedButton(onClick = {
-                                        scope.launch { ttsManager.voicePackManager.downloadAndInstall(pack) }
-                                    }) { Text("Retry") }
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch { ttsManager.voicePackManager.downloadAndInstall(pack) }
+                                        },
+                                        shape = LeoControlShape,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                    ) { Text("Retry") }
                                 }
                             }
                         }
@@ -470,6 +490,7 @@ fun VoiceAndSpeechSettingsScreen(
                         prefs
                     )
                 },
+                shape = LeoControlShape,
                 modifier = Modifier.weight(1f)
             ) {
                 Icon(Icons.Rounded.PlayArrow, contentDescription = null)
@@ -478,6 +499,8 @@ fun VoiceAndSpeechSettingsScreen(
             }
             OutlinedButton(
                 onClick = { scope.launch { onRestoreVoiceDefaults() } },
+                shape = LeoControlShape,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier.weight(1f)
             ) {
                 Text("Restore Defaults")
@@ -566,41 +589,47 @@ fun ActivationSettingsScreen(
     ) {
         SettingsSectionTitle("System Assistant Integration")
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = LeoControlShape,
             color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
-                .padding(14.dp)
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            tonalElevation = 0.dp,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Column {
+            Column(modifier = Modifier.padding(14.dp)) {
                 Text(
                     text = if (isDefaultAssistant) "Leo is currently your Default Digital Assistant" else "Leo is not the system default assistant",
                     style = MaterialTheme.typography.titleMedium
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Optional: grant Android's Assistant Role to summon Leo via your system assist trigger without replacing system navigation.",
+                    text = "Recommended: grant Android's Assistant Role to summon Leo from anywhere and capture Search Screen directly without Accessibility prompts or sideload restrictions.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
-                        val intent = roleHelper.createRequestAssistantRoleIntent()
-                        if (intent != null) {
-                            roleLauncher.launch(intent)
-                        } else {
-                            context.startActivity(roleHelper.createVoiceInputSettingsIntent())
-                        }
-                    }) {
+                    Button(
+                        onClick = {
+                            val intent = roleHelper.createRequestAssistantRoleIntent()
+                            if (intent != null) {
+                                roleLauncher.launch(intent)
+                            } else {
+                                context.startActivity(roleHelper.createVoiceInputSettingsIntent())
+                            }
+                        },
+                        shape = LeoControlShape
+                    ) {
                         Text(if (isDefaultAssistant) "Manage Default Assistant" else "Set as Default Assistant")
                     }
-                    OutlinedButton(onClick = {
-                        context.startActivity(Intent(context, AssistantSheetActivity::class.java).apply {
-                            action = AssistantSheetActivity.ACTION_SUMMON
-                        })
-                    }) {
+                    OutlinedButton(
+                        onClick = {
+                            context.startActivity(Intent(context, AssistantSheetActivity::class.java).apply {
+                                action = AssistantSheetActivity.ACTION_SUMMON
+                            })
+                        },
+                        shape = LeoControlShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
                         Text("Test Activation")
                     }
                 }
@@ -645,9 +674,13 @@ fun ActivationSettingsScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(10.dp))
-        OutlinedButton(onClick = {
-            runCatching { context.startActivity(permissionManager.createBatteryOptimizationSettingsIntent()) }
-        }) {
+        OutlinedButton(
+            onClick = {
+                runCatching { context.startActivity(permissionManager.createBatteryOptimizationSettingsIntent()) }
+            },
+            shape = LeoControlShape,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
             Text("Open Battery Optimization Settings")
         }
         Spacer(modifier = Modifier.height(24.dp))
@@ -688,11 +721,16 @@ fun SearchAndBrowserSettingsScreen(
                 onValueChange = { customUrlInput = it },
                 label = { Text("Custom URL Template (use {query})") },
                 singleLine = true,
+                shape = LeoControlShape,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
             )
-            OutlinedButton(onClick = {
-                scope.launch { onUpdatePrefs { it.copy(customSearchUrl = customUrlInput.trim()) } }
-            }) {
+            OutlinedButton(
+                onClick = {
+                    scope.launch { onUpdatePrefs { it.copy(customSearchUrl = customUrlInput.trim()) } }
+                },
+                shape = LeoControlShape,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
                 Text("Save Custom Search URL")
             }
         }
@@ -714,7 +752,7 @@ fun SearchAndBrowserSettingsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(LeoControlShape)
                     .clickable {
                         scope.launch { onUpdatePrefs { it.copy(preferredBrowserPackage = pkg) } }
                     }
@@ -749,13 +787,17 @@ fun SearchAndBrowserSettingsScreen(
             checked = prefs.fallbackToOcrWhenLensUnavailable,
             onCheckedChange = { c -> scope.launch { onUpdatePrefs { it.copy(fallbackToOcrWhenLensUnavailable = c) } } }
         )
-        OutlinedButton(onClick = {
-            lensCheckResult = if (searchExecutor.canLaunchExternalLens()) {
-                "Standalone Google Lens launcher is installed and available."
-            } else {
-                "Standalone Google Lens package is unavailable on this Android 14 device; Leo OCR fallback will handle \"Open Google Lens\"."
-            }
-        }) {
+        OutlinedButton(
+            onClick = {
+                lensCheckResult = if (searchExecutor.canLaunchExternalLens()) {
+                    "Standalone Google Lens launcher is installed and available."
+                } else {
+                    "Standalone Google Lens package is unavailable on this Android 14 device; Leo OCR fallback will handle \"Open Google Lens\"."
+                }
+            },
+            shape = LeoControlShape,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
             Text("Check Google Lens Availability")
         }
         lensCheckResult?.let {
@@ -801,6 +843,7 @@ fun CommandsAndShortcutsSettingsScreen(
                 onValueChange = { aliasFrom = it },
                 placeholder = { Text("Phrase (e.g., light)") },
                 singleLine = true,
+                shape = LeoControlShape,
                 modifier = Modifier.weight(1f)
             )
             OutlinedTextField(
@@ -808,6 +851,7 @@ fun CommandsAndShortcutsSettingsScreen(
                 onValueChange = { aliasTo = it },
                 placeholder = { Text("Runs (e.g., lumos)") },
                 singleLine = true,
+                shape = LeoControlShape,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -828,6 +872,7 @@ fun CommandsAndShortcutsSettingsScreen(
                     aliasTo = ""
                 }
             },
+            shape = LeoControlShape,
             enabled = aliasFrom.isNotBlank() && aliasTo.isNotBlank()
         ) {
             Text("Add Custom Alias")
@@ -872,6 +917,7 @@ fun CommandsAndShortcutsSettingsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PrivacyAndPermissionsSettingsScreen(
     permissionManager: LeoPermissionManager
@@ -909,19 +955,28 @@ fun PrivacyAndPermissionsSettingsScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(10.dp))
-        OutlinedButton(onClick = { statuses = permissionManager.getAllStatuses() }) {
+        OutlinedButton(
+            onClick = { statuses = permissionManager.getAllStatuses() },
+            shape = LeoControlShape,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
             Text("Refresh Permission Status")
         }
         Spacer(modifier = Modifier.height(10.dp))
 
         statuses.forEach { status ->
+            val mayHitRestrictedDialog = !status.isGranted && (
+                status.type == PermissionType.SCREEN_SEARCH_ACCESSIBILITY ||
+                    status.type == PermissionType.NOTIFICATION_LISTENER
+                )
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = LeoControlShape,
                 color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                tonalElevation = 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 5.dp)
-                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Row(
@@ -944,19 +999,54 @@ fun PrivacyAndPermissionsSettingsScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (mayHitRestrictedDialog) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Sideloaded APK showing 'Restricted setting'? Open App Info -> 3-dot menu -> Allow restricted settings first.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         if (!status.isGranted && status.type.runtimePermission != null) {
-                            FilledTonalButton(onClick = {
-                                runtimePermLauncher.launch(status.type.runtimePermission)
-                            }) {
+                            FilledTonalButton(
+                                onClick = {
+                                    runtimePermLauncher.launch(status.type.runtimePermission)
+                                },
+                                shape = LeoControlShape
+                            ) {
                                 Text("Grant")
                             }
                         }
-                        OutlinedButton(onClick = {
-                            runCatching { context.startActivity(permissionManager.createSettingsIntent(status.type)) }
-                        }) {
-                            Text(if (status.isGranted) "Manage in Settings" else "Open System Setting")
+                        if (mayHitRestrictedDialog) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching { context.startActivity(permissionManager.createAppInfoIntent()) }
+                                },
+                                shape = LeoControlShape,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            ) {
+                                Text("1. App Info (Allow restricted)")
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                runCatching { context.startActivity(permissionManager.createSettingsIntent(status.type)) }
+                            },
+                            shape = LeoControlShape,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        ) {
+                            Text(
+                                when {
+                                    status.isGranted -> "Manage in Settings"
+                                    mayHitRestrictedDialog -> "2. Open System Setting"
+                                    else -> "Open System Setting"
+                                }
+                            )
                         }
                     }
                 }

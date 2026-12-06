@@ -42,10 +42,12 @@ import app.leo.assistant.assistant.session.AssistantUiState
 import app.leo.assistant.core.command.CommandAction
 import app.leo.assistant.permissions.PermissionType
 import app.leo.assistant.storage.LeoPreferences
+import androidx.compose.foundation.shape.RoundedCornerShape
 import app.leo.assistant.ui.components.ClassicAssistantMessageRow
 import app.leo.assistant.ui.components.LeoListeningIndicator
 import app.leo.assistant.ui.components.LeoMicControl
 import app.leo.assistant.ui.components.QuickCommandPill
+import app.leo.assistant.ui.theme.LeoControlShape
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -194,7 +196,8 @@ fun FullscreenAssistantScreen(
         }
 
         // Bottom input bar
-        Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
+        Surface(tonalElevation = 0.dp, shadowElevation = 0.dp, color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -205,6 +208,7 @@ fun FullscreenAssistantScreen(
                     value = inputText,
                     onValueChange = { inputText = it },
                     placeholder = { Text("Type command...") },
+                    shape = LeoControlShape,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(

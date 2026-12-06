@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CenterFocusStrong
@@ -40,6 +39,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Screenshot
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,7 +58,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
@@ -73,17 +72,10 @@ import app.leo.assistant.permissions.PermissionType
 import app.leo.assistant.storage.AnimationIntensity
 import app.leo.assistant.storage.ListeningAnimStyle
 import app.leo.assistant.storage.SpeakingAnimStyle
+import app.leo.assistant.ui.theme.LeoControlShape
 import app.leo.assistant.ui.theme.LocalLeoMetrics
 import kotlin.math.PI
 import kotlin.math.sin
-
-object LeoClassicPalette {
-    val Blue = Color(0xFF2563EB)
-    val Red = Color(0xFF0EA5E9)
-    val Yellow = Color(0xFFF59E0B)
-    val Green = Color(0xFF10B981)
-    val FourDots = listOf(Blue, Red, Yellow, Green)
-}
 
 object LeoFeedbackHelper {
     fun performHaptic(context: Context, enabled: Boolean, heavy: Boolean = false) {
@@ -121,26 +113,33 @@ fun LeoBrandMark(
     size: Dp = 28.dp,
     modifier: Modifier = Modifier
 ) {
+    val accentColor = MaterialTheme.colorScheme.primary
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
-        // Original copyrighted-free Leo crest: Cobalt shield + crisp L monogram + Amber spark
-        drawCircle(color = Color(0xFF1E40AF), radius = w * 0.48f, center = Offset(w * 0.5f, h * 0.5f))
-        val stroke = (w * 0.13f).coerceAtLeast(2.dp.toPx())
+        val corner = w * 0.14f
         drawRoundRect(
-            color = Color.White,
-            topLeft = Offset(w * 0.29f, h * 0.25f),
-            size = Size(stroke, h * 0.48f),
-            cornerRadius = CornerRadius(stroke / 2f, stroke / 2f)
+            color = Color(0xFF1C2026),
+            topLeft = Offset.Zero,
+            size = Size(w, h),
+            cornerRadius = CornerRadius(corner, corner)
         )
-        drawRoundRect(
-            color = Color.White,
-            topLeft = Offset(w * 0.29f, h * 0.62f),
-            size = Size(w * 0.44f, stroke),
-            cornerRadius = CornerRadius(stroke / 2f, stroke / 2f)
+        val stroke = (w * 0.14f).coerceAtLeast(1.8.dp.toPx())
+        drawRect(
+            color = Color(0xFFF8FAFC),
+            topLeft = Offset(w * 0.26f, h * 0.22f),
+            size = Size(stroke, h * 0.56f)
         )
-        drawCircle(color = Color(0xFF38BDF8), radius = w * 0.085f, center = Offset(w * 0.64f, h * 0.44f))
-        drawCircle(color = Color(0xFFFBBF24), radius = w * 0.10f, center = Offset(w * 0.69f, h * 0.29f))
+        drawRect(
+            color = Color(0xFFF8FAFC),
+            topLeft = Offset(w * 0.26f, h * 0.64f),
+            size = Size(w * 0.48f, stroke)
+        )
+        drawRect(
+            color = accentColor,
+            topLeft = Offset(w * 0.60f, h * 0.22f),
+            size = Size(w * 0.14f, h * 0.14f)
+        )
     }
 }
 
@@ -149,37 +148,10 @@ fun LeoClassicHorizonBar(
     active: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val metrics = LocalLeoMetrics.current
-    val animate = !metrics.reducedMotion && metrics.animationIntensity != AnimationIntensity.OFF
-    val shimmer = if (animate && active) {
-        val transition = rememberInfiniteTransition(label = "leo_horizon_glow")
-        val p by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1200, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "glow"
-        )
-        p
-    } else 0.5f
-
-    val alpha = if (active) (0.78f + 0.22f * shimmer) else 0.82f
-    val gradient = Brush.horizontalGradient(
-        colors = listOf(
-            LeoClassicPalette.Blue.copy(alpha = alpha),
-            LeoClassicPalette.Red.copy(alpha = alpha),
-            LeoClassicPalette.Yellow.copy(alpha = alpha),
-            LeoClassicPalette.Green.copy(alpha = alpha)
-        )
-    )
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(if (active) 4.dp else 3.dp)
-            .clip(RoundedCornerShape(4.dp))
-            .background(gradient)
+    HorizontalDivider(
+        modifier = modifier.fillMaxWidth(),
+        thickness = if (active) 2.dp else 1.dp,
+        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
     )
 }
 
@@ -194,16 +166,17 @@ fun LeoListeningIndicator(
 ) {
     val metrics = LocalLeoMetrics.current
     val primary = MaterialTheme.colorScheme.primary
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val animate = !metrics.reducedMotion && metrics.animationIntensity != AnimationIntensity.OFF
 
     val phase = if (animate && (isListening || isSpeaking)) {
-        val transition = rememberInfiniteTransition(label = "leo_classic_wave")
+        val transition = rememberInfiniteTransition(label = "leo_audio_wave")
         val p by transition.animateFloat(
             initialValue = 0f,
             targetValue = (2 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
                 animation = tween(
-                    durationMillis = if (metrics.animationIntensity == AnimationIntensity.SUBTLE) 1200 else 780,
+                    durationMillis = if (metrics.animationIntensity == AnimationIntensity.SUBTLE) 1100 else 720,
                     easing = LinearEasing
                 ),
                 repeatMode = RepeatMode.Restart
@@ -220,7 +193,7 @@ fun LeoListeningIndicator(
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(30.dp)
+            .height(26.dp)
     ) {
         val w = this.size.width
         val h = this.size.height
@@ -229,54 +202,61 @@ fun LeoListeningIndicator(
         if (isListening && listeningStyle == ListeningAnimStyle.MINIMAL_LINE) {
             val span = w * (0.28f + 0.56f * clampedLevel)
             drawLine(
-                color = LeoClassicPalette.Blue,
+                color = primary,
                 start = Offset((w - span) / 2f, cy),
                 end = Offset((w + span) / 2f, cy),
-                strokeWidth = 3.5.dp.toPx(),
-                cap = StrokeCap.Round
+                strokeWidth = 3.dp.toPx(),
+                cap = StrokeCap.Butt
             )
             return@Canvas
         }
 
         if (isListening && listeningStyle == ListeningAnimStyle.PULSE_RING) {
-            val baseR = h * 0.28f
-            val extra = h * 0.18f * clampedLevel * (0.65f + 0.35f * sin(phase))
-            drawCircle(color = primary.copy(alpha = 0.22f), radius = baseR + extra, center = Offset(w / 2f, cy))
-            drawCircle(color = primary, radius = baseR * 0.72f, center = Offset(w / 2f, cy))
+            val baseR = h * 0.24f
+            val extra = h * 0.16f * clampedLevel * (0.65f + 0.35f * sin(phase))
+            drawRect(
+                color = primary.copy(alpha = 0.22f),
+                topLeft = Offset(w / 2f - (baseR + extra), cy - (baseR + extra)),
+                size = Size((baseR + extra) * 2f, (baseR + extra) * 2f)
+            )
+            drawRect(
+                color = primary,
+                topLeft = Offset(w / 2f - baseR * 0.65f, cy - baseR * 0.65f),
+                size = Size(baseR * 1.3f, baseR * 1.3f)
+            )
             return@Canvas
         }
 
-        // Classic 4-dot / 4-bar Google Assistant cadence
-        val colors = LeoClassicPalette.FourDots
-        val count = colors.size
-        val spacing = 14.dp.toPx()
-        val dotW = 7.dp.toPx()
+        val count = 4
+        val spacing = 11.dp.toPx()
+        val barW = 4.5.dp.toPx()
         val startX = (w - (count - 1) * spacing) / 2f
+        val barColor = if (isListening || isSpeaking) primary else muted
 
         for (i in 0 until count) {
             val wave = if (isListening || isSpeaking) {
-                val amp = if (isListening) clampedLevel else 0.75f
-                ((sin(phase + i * 0.95f) + 1f) / 2f) * amp
+                val amp = if (isListening) clampedLevel else 0.72f
+                ((sin(phase + i * 0.9f) + 1f) / 2f) * amp
             } else {
                 0f
             }
 
             if (isListening || (isSpeaking && speakingStyle == SpeakingAnimStyle.BAR_EQUALIZER)) {
-                val barH = (dotW + h * 0.65f * wave).coerceIn(dotW, h * 0.88f)
+                val barH = (barW + h * 0.66f * wave).coerceIn(barW, h * 0.86f)
                 drawRoundRect(
-                    color = colors[i],
-                    topLeft = Offset(startX + i * spacing - dotW / 2f, cy - barH / 2f),
-                    size = Size(dotW, barH),
-                    cornerRadius = CornerRadius(dotW / 2f, dotW / 2f)
+                    color = barColor,
+                    topLeft = Offset(startX + i * spacing - barW / 2f, cy - barH / 2f),
+                    size = Size(barW, barH),
+                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
                 )
             } else {
                 val offsetY = if (isSpeaking && speakingStyle == SpeakingAnimStyle.WAVE_DOTS) {
-                    (sin(phase + i * 0.95f) * 5.dp.toPx())
+                    (sin(phase + i * 0.9f) * 4.dp.toPx())
                 } else 0f
-                drawCircle(
-                    color = colors[i].copy(alpha = if (isListening || isSpeaking) 1f else 0.72f),
-                    radius = dotW / 2f,
-                    center = Offset(startX + i * spacing, cy + offsetY)
+                drawRect(
+                    color = barColor,
+                    topLeft = Offset(startX + i * spacing - barW / 2f, cy + offsetY - barW / 2f),
+                    size = Size(barW, barW)
                 )
             }
         }
@@ -288,35 +268,39 @@ fun LeoMicControl(
     isListening: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = 54.dp
+    size: Dp = 48.dp
 ) {
-    val surfaceBg = MaterialTheme.colorScheme.surface
-    val borderCol = if (isListening) LeoClassicPalette.Blue.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline
+    val metrics = LocalLeoMetrics.current
+    val shape = RoundedCornerShape(metrics.cornerRadius)
+    val bg = if (isListening) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface
+    val fg = if (isListening) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+    val borderCol = if (isListening) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+
     Surface(
         modifier = modifier
             .size(size)
-            .clip(CircleShape)
-            .border(if (isListening) 2.dp else 1.dp, borderCol, CircleShape)
+            .clip(shape)
+            .border(1.dp, borderCol, shape)
             .clickable(onClick = onClick),
-        shape = CircleShape,
-        color = if (isListening) LeoClassicPalette.Blue.copy(alpha = 0.12f) else surfaceBg,
-        shadowElevation = if (isListening) 6.dp else 3.dp
+        shape = shape,
+        color = bg,
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp
     ) {
         Box(contentAlignment = Alignment.Center) {
             if (isListening) {
-                Canvas(modifier = Modifier.size(size * 0.55f)) {
+                Canvas(modifier = Modifier.size(size * 0.48f)) {
                     val w = this.size.width
                     val h = this.size.height
-                    val barW = 3.5.dp.toPx()
+                    val barW = 3.dp.toPx()
                     val step = w / 4f
-                    val heights = listOf(0.45f, 0.82f, 0.58f, 0.72f)
-                    LeoClassicPalette.FourDots.forEachIndexed { idx, col ->
-                        val bh = h * heights[idx]
-                        drawRoundRect(
-                            color = col,
+                    val heights = listOf(0.45f, 0.85f, 0.58f, 0.72f)
+                    heights.forEachIndexed { idx, frac ->
+                        val bh = h * frac
+                        drawRect(
+                            color = fg,
                             topLeft = Offset(step * idx + (step - barW) / 2f, (h - bh) / 2f),
-                            size = Size(barW, bh),
-                            cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                            size = Size(barW, bh)
                         )
                     }
                 }
@@ -324,15 +308,14 @@ fun LeoMicControl(
                 Icon(
                     imageVector = Icons.Rounded.Mic,
                     contentDescription = "Speak",
-                    tint = LeoClassicPalette.Blue,
-                    modifier = Modifier.size(size * 0.46f)
+                    tint = fg,
+                    modifier = Modifier.size(size * 0.44f)
                 )
             }
         }
     }
 }
 
-/** Shared Classic Google Assistant bottom dock: Keyboard | 4-color Wave / Mic | Search Screen or Lens + 4-color light bar. */
 @Composable
 fun GoogleAssistantBottomDock(
     isListening: Boolean,
@@ -368,8 +351,8 @@ fun GoogleAssistantBottomDock(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(24.dp))
+                        .height(44.dp)
+                        .clip(LeoControlShape)
                         .clickable(onClick = onMicClick)
                         .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.Center
@@ -390,7 +373,7 @@ fun GoogleAssistantBottomDock(
                     LeoMicControl(
                         isListening = false,
                         onClick = onMicClick,
-                        size = 50.dp
+                        size = 44.dp
                     )
                 }
             }
@@ -406,12 +389,11 @@ fun GoogleAssistantBottomDock(
 
         LeoClassicHorizonBar(
             active = isListening || isSpeaking,
-            modifier = Modifier.padding(horizontal = 20.dp)
+            modifier = Modifier.padding(horizontal = 16.dp)
         )
     }
 }
 
-/** Shared Classic Google Assistant conversation bubble/card item. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ClassicAssistantMessageRow(
@@ -424,6 +406,8 @@ fun ClassicAssistantMessageRow(
     onUserInteraction: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val metrics = LocalLeoMetrics.current
+    val shape = RoundedCornerShape(metrics.cornerRadius)
     var manualClarify by remember(msg.id) { mutableStateOf("") }
     val isUser = msg.sender == MessageSender.USER
 
@@ -433,28 +417,34 @@ fun ClassicAssistantMessageRow(
     ) {
         if (isUser) {
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.widthIn(max = 285.dp)
+                shape = shape,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shadowElevation = 0.dp,
+                tonalElevation = 0.dp,
+                modifier = Modifier
+                    .widthIn(max = 290.dp)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, shape)
             ) {
                 Text(
                     text = msg.text,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                 )
             }
         } else {
             Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = shape,
                 color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 0.dp,
+                tonalElevation = 0.dp,
                 modifier = Modifier
-                    .widthIn(max = 335.dp)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
+                Column(modifier = Modifier.padding(12.dp)) {
                     Row(verticalAlignment = Alignment.Top) {
-                        LeoBrandMark(size = 18.dp, modifier = Modifier.padding(top = 3.dp))
+                        LeoBrandMark(size = 16.dp, modifier = Modifier.padding(top = 4.dp))
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -470,18 +460,19 @@ fun ClassicAssistantMessageRow(
                             if (msg.hasPendingConfirmation) {
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(onClick = onConfirm) {
+                                    Button(shape = shape, onClick = onConfirm) {
                                         Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text("Confirm")
                                     }
-                                    OutlinedButton(onClick = onCancel) { Text("Cancel") }
+                                    OutlinedButton(shape = shape, onClick = onCancel) { Text("Cancel") }
                                 }
                             }
 
                             if (msg.missingPermissions.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(10.dp))
                                 FilledTonalButton(
+                                    shape = shape,
                                     onClick = { onRequestPermissions(msg.missingPermissions, msg.retryInput) }
                                 ) {
                                     Text("Allow ${msg.missingPermissions.joinToString(" & ") { it.title }}")
@@ -497,7 +488,10 @@ fun ClassicAssistantMessageRow(
                                             verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             clar.options.forEach { opt ->
-                                                FilledTonalButton(onClick = { onClarificationReply(opt.value) }) {
+                                                OutlinedButton(
+                                                    shape = shape,
+                                                    onClick = { onClarificationReply(opt.value) }
+                                                ) {
                                                     val label = if (opt.detail.isNotBlank()) "${opt.label} (${opt.detail})" else opt.label
                                                     Text(label)
                                                 }
@@ -512,12 +506,14 @@ fun ClassicAssistantMessageRow(
                                                     manualClarify = it
                                                     onUserInteraction()
                                                 },
+                                                shape = shape,
                                                 placeholder = { Text(clar.hint) },
                                                 singleLine = true,
                                                 modifier = Modifier.weight(1f)
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Button(
+                                                shape = shape,
                                                 onClick = {
                                                     if (manualClarify.isNotBlank()) {
                                                         onUserInteraction()
@@ -539,11 +535,13 @@ fun ClassicAssistantMessageRow(
                                 ) {
                                     msg.actions.forEach { act ->
                                         Surface(
-                                            shape = RoundedCornerShape(18.dp),
-                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                            shape = shape,
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
+                                            shadowElevation = 0.dp,
+                                            tonalElevation = 0.dp,
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(18.dp))
-                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+                                                .clip(shape)
+                                                .border(1.dp, MaterialTheme.colorScheme.outline, shape)
                                                 .clickable {
                                                     onUserInteraction()
                                                     onActionClick(msg.id, act)
@@ -554,7 +552,7 @@ fun ClassicAssistantMessageRow(
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = MaterialTheme.colorScheme.primary,
                                                 fontWeight = FontWeight.Medium,
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                             )
                                         }
                                     }
@@ -575,12 +573,15 @@ fun QuickCommandPill(
     modifier: Modifier = Modifier,
     leadingBadge: String? = null
 ) {
+    val metrics = LocalLeoMetrics.current
+    val shape = RoundedCornerShape(metrics.cornerRadius)
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f))
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.outline, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 7.dp),
+            .padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
@@ -600,23 +601,27 @@ fun QuickCommandPill(
     }
 }
 
-/** High-contrast Google-Assistant-style "Search screen" action chip. */
 @Composable
 fun SearchScreenPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    horizontalPadding: Dp = 13.dp
+    horizontalPadding: Dp = 11.dp
 ) {
-    val contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+    val metrics = LocalLeoMetrics.current
+    val shape = RoundedCornerShape(metrics.cornerRadius)
+    val contentColor = MaterialTheme.colorScheme.primary
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.primaryContainer,
+        shape = shape,
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
+            .clip(shape)
+            .border(1.dp, MaterialTheme.colorScheme.primary, shape)
             .clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(

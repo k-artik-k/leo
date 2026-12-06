@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="ask_leo"
+        android:enabled="true"
+        android:icon="@drawable/ic_leo_shortcut"
+        android:shortcutShortLabel="@string/shortcut_ask_leo_short"
+        android:shortcutLongLabel="@string/shortcut_ask_leo_long">
+        <intent
+            android:action="app.leo.assistant.ACTION_SUMMON"
+            android:targetPackage="app.leo.assistant.debug"
+            android:targetClass="app.leo.assistant.ui.assistant.AssistantSheetActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="scan_ocr"
+        android:enabled="true"
+        android:icon="@drawable/ic_leo_shortcut"
+        android:shortcutShortLabel="@string/shortcut_scan_ocr_short"
+        android:shortcutLongLabel="@string/shortcut_scan_ocr_long">
+        <intent
+            android:action="app.leo.assistant.ACTION_OPEN_OCR"
+            android:targetPackage="app.leo.assistant.debug"
+            android:targetClass="app.leo.assistant.ui.MainActivity" />
+    </shortcut>
+</shortcuts>

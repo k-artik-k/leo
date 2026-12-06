@@ -15,10 +15,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -36,6 +36,7 @@ import app.leo.assistant.core.command.CommandCategory
 import app.leo.assistant.core.command.CommandDefinition
 import app.leo.assistant.storage.LeoPreferences
 import app.leo.assistant.ui.components.QuickCommandPill
+import app.leo.assistant.ui.theme.LeoControlShape
 import app.leo.assistant.ui.theme.LocalLeoMetrics
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -76,6 +77,7 @@ fun ExploreCommandsScreen(
                 onValueChange = { search = it },
                 placeholder = { Text("Search commands...") },
                 singleLine = true,
+                shape = LeoControlShape,
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 modifier = Modifier.fillMaxWidth()
             )
@@ -87,12 +89,27 @@ fun ExploreCommandsScreen(
                 FilterChip(
                     selected = selectedCategory == null,
                     onClick = { selectedCategory = null },
+                    shape = LeoControlShape,
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selectedCategory == null,
+                        borderColor = MaterialTheme.colorScheme.outline,
+                        selectedBorderColor = MaterialTheme.colorScheme.primary
+                    ),
                     label = { Text("All") }
                 )
                 CommandCategory.entries.forEach { cat ->
+                    val isSel = selectedCategory == cat
                     FilterChip(
-                        selected = selectedCategory == cat,
-                        onClick = { selectedCategory = if (selectedCategory == cat) null else cat },
+                        selected = isSel,
+                        onClick = { selectedCategory = if (isSel) null else cat },
+                        shape = LeoControlShape,
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSel,
+                            borderColor = MaterialTheme.colorScheme.outline,
+                            selectedBorderColor = MaterialTheme.colorScheme.primary
+                        ),
                         label = { Text(cat.title) }
                     )
                 }
@@ -105,9 +122,9 @@ fun ExploreCommandsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(LeoControlShape)
                     .background(MaterialTheme.colorScheme.surface)
-                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outline, LeoControlShape)
                     .padding(14.dp)
             ) {
                 Row(

@@ -88,7 +88,8 @@ class ReminderScheduler(
 
     suspend fun scheduleReminder(title: String, triggerAtEpochMs: Long): ScheduledReminderResult {
         LeoNotificationChannels.ensureCreated(context)
-        val id = abs((System.currentTimeMillis() xor title.hashCode().toLong()).toInt()).coerceAtLeast(1001)
+        val rawHash = ((System.currentTimeMillis() xor title.hashCode().toLong()).toInt() and 0x7FFFFFFF)
+        val id = if (rawHash < 1001) rawHash + 1001 else rawHash
         val exact = canScheduleExact()
         val record = ReminderRecord(
             id = id,
@@ -261,7 +262,15 @@ class ReminderReceiver : BroadcastReceiver() {
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        val action = intent.action ?: return
+        if (action !in setOf(
+                Intent.ACTION_BOOT_COMPLETED,
+                "android.intent.action.QUICKBOOT_POWERON",
+                Intent.ACTION_MY_PACKAGE_REPLACED
+            )
+        ) {
+            return
+        }
         val pendingResult = goAsync()
         val app = context.applicationContext as? LeoApplication
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {

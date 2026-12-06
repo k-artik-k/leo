@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.location.Geocoder
 import android.location.LocationManager
 import androidx.core.content.ContextCompat
 import app.leo.assistant.commands.applications.InstalledAppInfo
@@ -17,9 +18,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URLEncoder
 import java.net.URL
+import java.util.Locale
 import kotlin.math.roundToInt
 
 sealed interface LiveSuggestionItem {
@@ -131,10 +134,28 @@ class LiveSearchEngine(
         return items
     }
 
+    fun shouldFetchWebSuggestions(rawQuery: String): Boolean {
+        val q = rawQuery.trim().lowercase()
+        if (q.length < 3 || q.length > 100) return false
+        if (MathExpressionEvaluator.tryEvaluate(q) != null) return false
+        if (UnitConverter.tryConvert(q) != null) return false
+        val localPrefixes = listOf(
+            "call ", "dial ", "text ", "send sms", "send message", "whatsapp",
+            "remind ", "set alarm", "set an alarm", "alarm ", "set timer", "set a timer",
+            "timer ", "stopwatch", "flashlight", "torch", "volume", "brightness", "mute",
+            "unmute", "do not disturb", "dnd", "open ", "launch ", "toggle ", "turn on",
+            "turn off", "switch on", "switch off", "cancel ", "battery", "wifi", "wi-fi",
+            "bluetooth", "lumos", "nox", "protego", "sonorus", "quietus", "silencio"
+        )
+        if (localPrefixes.any { q.startsWith(it) }) return false
+        if (q.contains("password") || q.contains("passcode") || q.contains("pin ") || q.contains("otp")) return false
+        return true
+    }
+
     suspend fun fetchWebAutocomplete(query: String): List<LiveSuggestionItem.WebSuggestion> =
         withContext(Dispatchers.IO) {
             val q = query.trim()
-            if (q.length < 2) return@withContext emptyList()
+            if (!shouldFetchWebSuggestions(q)) return@withContext emptyList()
             withTimeoutOrNull(1800L) {
                 runCatching {
                     val encoded = URLEncoder.encode(q, "UTF-8")
@@ -282,8 +303,25 @@ class LiveSearchEngine(
         val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
         val loc = providers.firstNotNullOfOrNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }
             ?: return null
-        val cityFromIp = fetchIpCoarseLocation()?.third ?: "Current Location"
-        return Triple(loc.latitude, loc.longitude, cityFromIp)
+        val geocodedName = resolveLocalityWithAndroidGeocoder(ctx, loc.latitude, loc.longitude)
+        val placeLabel = geocodedName ?: "Current Location"
+        return Triple(loc.latitude, loc.longitude, placeLabel)
+    }
+
+    private fun resolveLocalityWithAndroidGeocoder(ctx: Context, lat: Double, lon: Double): String? {
+        if (!Geocoder.isPresent()) return null
+        return runCatching {
+            @Suppress("DEPRECATION")
+            val results = Geocoder(ctx, Locale.getDefault()).getFromLocation(lat, lon, 1)
+            val addr = results?.firstOrNull() ?: return@runCatching null
+            val city = addr.locality ?: addr.subAdminArea ?: addr.adminArea
+            val cc = addr.countryCode
+            when {
+                !city.isNullOrBlank() && !cc.isNullOrBlank() -> "$city, $cc"
+                !city.isNullOrBlank() -> city
+                else -> addr.countryName
+            }
+        }.getOrNull()
     }
 
     private fun fetchIpCoarseLocation(): Triple<Double, Double, String>? {
@@ -341,14 +379,31 @@ class LiveSearchEngine(
     }
 
     private fun httpGet(urlStr: String, timeoutMs: Int): String? = runCatching {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+        val url = URL(urlStr)
+        if (!url.protocol.equals("https", ignoreCase = true)) return@runCatching null
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
             setRequestProperty("User-Agent", "LeoAssistant/1.0 (Android)")
         }
         try {
             if (conn.responseCode in 200..299) {
-                conn.inputStream.bufferedReader().use { it.readText() }
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                val maxBytes = 512 * 1024
+                conn.inputStream.use { input ->
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        val allowed = minOf(n, maxBytes - total)
+                        if (allowed <= 0) break
+                        out.write(buf, 0, allowed)
+                        total += allowed
+                    }
+                }
+                out.toString(Charsets.UTF_8.name())
             } else null
         } finally {
             conn.disconnect()

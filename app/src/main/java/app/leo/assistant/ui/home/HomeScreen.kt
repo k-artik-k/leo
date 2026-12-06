@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -85,7 +84,6 @@ import app.leo.assistant.storage.ReminderRecord
 import app.leo.assistant.ui.components.ClassicAssistantMessageRow
 import app.leo.assistant.ui.components.GoogleAssistantBottomDock
 import app.leo.assistant.ui.components.LeoBrandMark
-import app.leo.assistant.ui.components.LeoClassicPalette
 import app.leo.assistant.ui.components.LeoFeedbackHelper
 import app.leo.assistant.ui.components.QuickCommandPill
 import app.leo.assistant.ui.theme.LocalLeoMetrics
@@ -160,7 +158,7 @@ fun HomeScreen(
             return@LaunchedEffect
         }
         liveLocal = liveSearchEngine?.localLiveSuggestions(q).orEmpty()
-        if (prefs.liveWebSuggestionsEnabled && q.length >= 2 && liveSearchEngine != null) {
+        if (prefs.liveWebSuggestionsEnabled && liveSearchEngine != null && liveSearchEngine.shouldFetchWebSuggestions(q)) {
             delay(200L)
             if (queryInput.trim() == q) {
                 liveWeb = liveSearchEngine.fetchWebAutocomplete(q)
@@ -199,32 +197,25 @@ fun HomeScreen(
         (learnedShortcuts + core).distinctBy { it.second.lowercase() }
     }
 
+    val cardShape = RoundedCornerShape(metrics.cornerRadius)
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(top = 6.dp, bottom = 10.dp)
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        // Classic Google Assistant top bar
+        // Utilitarian top bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onOpenExplore) {
-                    Icon(Icons.Rounded.Explore, contentDescription = "Explore commands")
-                }
-                IconButton(onClick = onSummonSheet) {
-                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Assistant sheet")
-                }
-            }
-
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(cardShape)
                     .clickable {
                         val now = System.currentTimeMillis()
                         if (now - lastTapMs > 1800L) emblemTapCount = 0
@@ -236,18 +227,24 @@ fun HomeScreen(
                             onEmblemMultiTapUnlocked()
                         }
                     }
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
-                LeoBrandMark(size = 24.dp)
+                LeoBrandMark(size = 22.dp)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = prefs.assistantDisplayName,
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.SemiBold
                 )
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onOpenExplore) {
+                    Icon(Icons.Rounded.Explore, contentDescription = "Explore commands")
+                }
+                IconButton(onClick = onSummonSheet) {
+                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Assistant sheet")
+                }
                 if (uiState.messages.isNotEmpty()) {
                     IconButton(onClick = onClearSession) {
                         Icon(Icons.Rounded.DeleteSweep, contentDescription = "New chat")
@@ -262,60 +259,45 @@ fun HomeScreen(
                 }
             }
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-        // Embedded Classic Search / Ask pill with live local + Google autocomplete results
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+        // Single-row structured command & search field
+        OutlinedTextField(
+            value = queryInput,
+            onValueChange = { queryInput = it },
+            placeholder = { Text("Ask ${prefs.assistantDisplayName} or search...") },
+            leadingIcon = {
+                Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            },
+            trailingIcon = {
+                if (queryInput.isNotBlank()) {
+                    IconButton(onClick = { queryInput = "" }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Clear")
+                    }
+                } else {
+                    IconButton(onClick = onOpenSearch) {
+                        Icon(Icons.Rounded.OpenInBrowser, contentDescription = "Full search & OCR")
+                    }
+                }
+            },
+            shape = cardShape,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(
+                onSend = {
+                    if (queryInput.isNotBlank()) {
+                        val text = queryInput.trim()
+                        queryInput = ""
+                        onSubmitCommand(text)
+                    }
+                }
+            ),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = metrics.horizontalPadding, vertical = 6.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = queryInput,
-                    onValueChange = { queryInput = it },
-                    placeholder = { Text("Ask ${prefs.assistantDisplayName}...") },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    },
-                    trailingIcon = {
-                        if (queryInput.isNotBlank()) {
-                            IconButton(onClick = { queryInput = "" }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Clear")
-                            }
-                        } else {
-                            IconButton(onClick = onOpenSearch) {
-                                Icon(Icons.Rounded.OpenInBrowser, contentDescription = "Full search & OCR")
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color.Transparent,
-                        unfocusedBorderColor = Color.Transparent,
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent
-                    ),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(
-                        onSend = {
-                            if (queryInput.isNotBlank()) {
-                                val text = queryInput.trim()
-                                queryInput = ""
-                                onSubmitCommand(text)
-                            }
-                        }
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
+                .padding(horizontal = metrics.horizontalPadding, vertical = 10.dp)
+        )
 
-        // Main center stage: Live Search Suggestions -> Active Conversation -> Snapshot Home
+        // Center stage: Live Suggestions -> Active Conversation -> Utility Home
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -323,18 +305,20 @@ fun HomeScreen(
         ) {
             if (queryInput.isNotBlank()) {
                 LazyColumn(
-                    contentPadding = PaddingValues(horizontal = metrics.horizontalPadding, vertical = 6.dp),
+                    contentPadding = PaddingValues(horizontal = metrics.horizontalPadding, vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(liveLocal) { item ->
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = cardShape,
                             color = MaterialTheme.colorScheme.surface,
+                            shadowElevation = 0.dp,
+                            tonalElevation = 0.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
-                                .clip(RoundedCornerShape(14.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, cardShape)
+                                .clip(cardShape)
                                 .clickable {
                                     when (item) {
                                         is LiveSuggestionItem.InstantCalc -> {
@@ -361,7 +345,7 @@ fun HomeScreen(
                                 }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 val icon = when (item) {
@@ -386,11 +370,14 @@ fun HomeScreen(
 
                     items(liveWeb) { webItem ->
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = cardShape,
                             color = MaterialTheme.colorScheme.surface,
+                            shadowElevation = 0.dp,
+                            tonalElevation = 0.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, cardShape)
+                                .clip(cardShape)
                                 .clickable {
                                     keyboardController?.hide()
                                     queryInput = ""
@@ -398,7 +385,7 @@ fun HomeScreen(
                                 }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -410,11 +397,14 @@ fun HomeScreen(
 
                     item {
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                            shape = cardShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shadowElevation = 0.dp,
+                            tonalElevation = 0.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outline, cardShape)
+                                .clip(cardShape)
                                 .clickable {
                                     keyboardController?.hide()
                                     val q = queryInput.trim()
@@ -423,15 +413,15 @@ fun HomeScreen(
                                 }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Text(
                                     "Search Google for \"${queryInput.trim()}\"",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
@@ -439,30 +429,21 @@ fun HomeScreen(
                 }
             } else if (uiState.messages.isEmpty()) {
                 LazyColumn(
-                    contentPadding = PaddingValues(horizontal = metrics.horizontalPadding, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    contentPadding = PaddingValues(horizontal = metrics.horizontalPadding, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    // Clean greeting header
-                    item {
-                        Text(
-                            text = "Hi, how can I help?",
-                            style = MaterialTheme.typography.headlineLarge,
-                            modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
-                        )
-                    }
-
-                    // Live Stopwatch Snapshot Card
+                    // Live Stopwatch Card
                     if (stopwatchState.isRunning || stopwatchDisplayMs > 0L) {
                         item {
-                            SnapshotCardSurface {
+                            SnapshotCardSurface(shape = cardShape) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Rounded.Timer, contentDescription = null, tint = LeoClassicPalette.Blue)
+                                        Icon(Icons.Rounded.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                         Spacer(modifier = Modifier.width(10.dp))
                                         Text(
                                             text = StopwatchManager.formatMs(stopwatchDisplayMs),
@@ -471,23 +452,23 @@ fun HomeScreen(
                                         )
                                     }
                                     Row {
-                                        TextButton(onClick = { onStopwatchAction(if (stopwatchState.isRunning) "stop" else "start") }) {
+                                        TextButton(shape = cardShape, onClick = { onStopwatchAction(if (stopwatchState.isRunning) "stop" else "start") }) {
                                             Text(if (stopwatchState.isRunning) "Pause" else "Resume")
                                         }
-                                        TextButton(onClick = { onStopwatchAction("reset") }) { Text("Reset") }
+                                        TextButton(shape = cardShape, onClick = { onStopwatchAction("reset") }) { Text("Reset") }
                                     }
                                 }
                             }
                         }
                     }
 
-                    // Upcoming Reminders Snapshot Card
+                    // Upcoming Reminders Card
                     if (reminders.isNotEmpty()) {
                         item {
-                            SnapshotCardSurface {
+                            SnapshotCardSurface(shape = cardShape) {
                                 Text(
-                                    text = "Up next",
-                                    style = MaterialTheme.typography.labelLarge,
+                                    text = "UP NEXT",
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Spacer(modifier = Modifier.height(6.dp))
@@ -504,7 +485,7 @@ fun HomeScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                            Icon(Icons.Rounded.Alarm, contentDescription = null, modifier = Modifier.size(18.dp), tint = LeoClassicPalette.Blue)
+                                            Icon(Icons.Rounded.Alarm, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                                             Spacer(modifier = Modifier.width(10.dp))
                                             Column {
                                                 Text(rem.title, style = MaterialTheme.typography.bodyLarge)
@@ -520,37 +501,43 @@ fun HomeScreen(
                         }
                     }
 
-                    // 2x2 Action Tiles
+                    // Clean 2x2 Utility Grid
                     item {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "QUICK ACTIONS",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 SnapshotQuickTile(
                                     title = "Search screen",
                                     icon = Icons.Rounded.Screenshot,
-                                    badgeColor = LeoClassicPalette.Blue,
+                                    shape = cardShape,
                                     onClick = onSearchScreen,
                                     modifier = Modifier.weight(1f)
                                 )
                                 SnapshotQuickTile(
                                     title = "Set alarm",
                                     icon = Icons.Rounded.Alarm,
-                                    badgeColor = LeoClassicPalette.Yellow,
+                                    shape = cardShape,
                                     onClick = { onSubmitCommand("Set an alarm for 7 AM") },
                                     modifier = Modifier.weight(1f)
                                 )
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 SnapshotQuickTile(
                                     title = "Weather",
                                     icon = Icons.Rounded.WbSunny,
-                                    badgeColor = LeoClassicPalette.Red,
+                                    shape = cardShape,
                                     onClick = { onSubmitCommand("What's the weather today") },
                                     modifier = Modifier.weight(1f)
                                 )
                                 SnapshotQuickTile(
                                     title = if (isTorchOn) "Flashlight On" else "Flashlight",
                                     icon = Icons.Rounded.FlashlightOn,
-                                    badgeColor = if (isTorchOn) LeoClassicPalette.Yellow else LeoClassicPalette.Green,
+                                    shape = cardShape,
                                     highlighted = isTorchOn,
                                     onClick = { onSubmitCommand("Toggle flashlight") },
                                     modifier = Modifier.weight(1f)
@@ -559,8 +546,14 @@ fun HomeScreen(
                         }
                     }
 
-                    // Quick prompt chips
+                    // Quick prompt tags
                     item {
+                        Text(
+                            text = "COMMANDS",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(classicTryPrompts, key = { it.first }) { (label, phrase) ->
                                 QuickCommandPill(label = label, onClick = { onSubmitCommand(phrase) })
@@ -571,8 +564,8 @@ fun HomeScreen(
             } else {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(horizontal = metrics.horizontalPadding, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(horizontal = metrics.horizontalPadding, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(uiState.messages, key = { it.id }) { msg ->
@@ -589,7 +582,6 @@ fun HomeScreen(
             }
         }
 
-        // Live speech partial / error banner
         if (uiState.isListening && uiState.partialTranscript.isNotBlank() && prefs.showRecognizedSpeech) {
             Text(
                 text = "\"${uiState.partialTranscript}\"",
@@ -613,7 +605,7 @@ fun HomeScreen(
                     modifier = Modifier.weight(1f)
                 )
                 if (uiState.needsSpeechModelDownload) {
-                    TextButton(onClick = onDownloadSpeechPack) { Text("Download") }
+                    TextButton(shape = cardShape, onClick = onDownloadSpeechPack) { Text("Download") }
                 }
             }
         }
@@ -628,8 +620,8 @@ fun HomeScreen(
                 OutlinedTextField(
                     value = dockInput,
                     onValueChange = { dockInput = it },
-                    placeholder = { Text("Ask ${prefs.assistantDisplayName}...") },
-                    shape = RoundedCornerShape(24.dp),
+                    placeholder = { Text("Command...") },
+                    shape = cardShape,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(
@@ -656,16 +648,13 @@ fun HomeScreen(
             }
         }
 
-        // Shared Classic Google Assistant bottom dock
+        // Flat, anchored utility footer
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Surface(
-            shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 2.dp,
-            shadowElevation = 6.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(28.dp))
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+            modifier = Modifier.fillMaxWidth()
         ) {
             GoogleAssistantBottomDock(
                 isListening = uiState.isListening || uiState.isInitializingSpeech,
@@ -684,15 +673,20 @@ fun HomeScreen(
 }
 
 @Composable
-private fun SnapshotCardSurface(content: @Composable () -> Unit) {
+private fun SnapshotCardSurface(
+    shape: RoundedCornerShape,
+    content: @Composable () -> Unit
+) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = shape,
         color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
             content()
         }
     }
@@ -702,40 +696,34 @@ private fun SnapshotCardSurface(content: @Composable () -> Unit) {
 private fun SnapshotQuickTile(
     title: String,
     icon: ImageVector,
-    badgeColor: Color,
+    shape: RoundedCornerShape,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     highlighted: Boolean = false
 ) {
+    val borderColor = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+    val containerColor = if (highlighted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+    val iconColor = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = if (highlighted) badgeColor.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+        shape = shape,
+        color = containerColor,
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
         modifier = modifier
-            .border(
-                width = if (highlighted) 1.5.dp else 1.dp,
-                color = if (highlighted) badgeColor else MaterialTheme.colorScheme.outlineVariant,
-                shape = RoundedCornerShape(18.dp)
-            )
-            .clip(RoundedCornerShape(18.dp))
+            .border(width = 1.dp, color = borderColor, shape = shape)
+            .clip(shape)
             .clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(badgeColor.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, contentDescription = null, tint = badgeColor, modifier = Modifier.size(18.dp))
-            }
+            Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

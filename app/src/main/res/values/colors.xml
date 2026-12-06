@@ -1,5 +1,5 @@
 <resources>
-    <color name="leo_brand_blue">#2563EB</color>
-    <color name="leo_brand_amber">#F59E0B</color>
-    <color name="leo_brand_surface">#0F172A</color>
+    <color name="leo_brand_blue">#0F766E</color>
+    <color name="leo_brand_amber">#475569</color>
+    <color name="leo_brand_surface">#14171A</color>
 </resources>

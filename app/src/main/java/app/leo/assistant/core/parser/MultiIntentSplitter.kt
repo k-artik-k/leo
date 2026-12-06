@@ -26,8 +26,8 @@ object MultiIntentSplitter {
         }
         if (cleaned.isEmpty()) return emptyList()
 
-        // Never split math/date/reminder phrases unless a new action verb clearly starts after separator
-        val firstPass = cleaned.split(Regex("\\s*(?:;|\\.|\\band then\\b|\\bthen\\b)\\s*"))
+        // Never split decimals (3.5 km), IPs, or domain names (example.com) on dots
+        val firstPass = cleaned.split(Regex("\\s*(?:;|(?<!\\d)\\.(?!\\d|\\w)|\\band then\\b|\\bthen\\b)\\s*"))
             .map { it.trim().trimEnd(',') }
             .filter { it.isNotEmpty() }
 

@@ -156,7 +156,7 @@ object TimeDateParser {
         val explicitOverride = titleOverride?.trim()?.takeIf { it.isNotBlank() }
 
         // Case 1: relative "in X minutes/hours..."
-        val inDurationRegex = Regex("""\bin\s+((?:half an hour|quarter hour|\d+\s*(?:hours?|hrs?|minutes?|mins?|seconds?|secs?)(?:\s+(?:and\s+)?\d+\s*(?:minutes?|mins?|seconds?|secs?))?))\b""")
+        val inDurationRegex = Regex("""\bin\s+((?:half an hour|quarter hour|(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|a|an)\s*(?:hours?|hrs?|hr|minutes?|mins?|min|seconds?|secs?|sec)(?:\s+(?:and\s+)?(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty)\s*(?:minutes?|mins?|seconds?|secs?))?))\b""")
         inDurationRegex.find(body)?.let { match ->
             val dur = parseDuration(match.groupValues[1])
             if (dur != null) {
@@ -186,8 +186,10 @@ object TimeDateParser {
         val hasAfternoon = cleaned.contains("afternoon")
         val hasEvening = cleaned.contains("evening") || cleaned.contains("tonight")
 
-        val explicitTimeRegex = Regex("""\b(?:at\s+|for\s+)?(\d{1,2}(?:[:.]\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?)(?=\s|$|[,.!?])""")
-        val timeMatch = explicitTimeRegex.find(cleaned)
+        // Prioritize explicit clock phrases ("at 7 pm", "for 8:30", "7pm") over standalone numbers ("buy 2 milks at 7 pm")
+        val explicitAnchoredTimeRegex = Regex("""\b(?:(?:at|for)\s+\d{1,2}(?:[:.]\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?|\d{1,2}[:.]\d{2}\s*(?:a\.?m\.?|p\.?m\.?)?|\d{1,2}\s*(?:a\.?m\.?|p\.?m\.?))(?=\s|$|[,.!?])""")
+        val bareTimeRegex = Regex("""\b\d{1,2}(?=\s|$|[,.!?])""")
+        val timeMatch = explicitAnchoredTimeRegex.find(cleaned) ?: bareTimeRegex.find(cleaned)
         if (timeMatch != null) {
             val parsed = parseTimeOfDay(timeMatch.value, periodHint = when {
                 periodHint != null -> periodHint

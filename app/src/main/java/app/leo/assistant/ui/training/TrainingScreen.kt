@@ -3,6 +3,7 @@ package app.leo.assistant.ui.training
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
@@ -50,6 +50,7 @@ import app.leo.assistant.permissions.PermissionType
 import app.leo.assistant.speech.recognition.OfflineSpeechCoordinator
 import app.leo.assistant.training.TrainingSnapshot
 import app.leo.assistant.training.VoiceAndUsageTrainer
+import app.leo.assistant.ui.theme.LeoControlShape
 import app.leo.assistant.ui.theme.LocalLeoMetrics
 import kotlinx.coroutines.launch
 
@@ -83,6 +84,7 @@ fun TrainingScreen(
             trainingMsg = "Speak: \"$targetPhrase\""
             WakeWordMonitorService.setPausedForForegroundMic(true)
             try {
+                speechCoordinator.awaitStop()
                 kotlinx.coroutines.delay(140L)
                 val modelDir = speechCoordinator.voskModelManager.ensureModelUnpacked().getOrNull()
                 if (modelDir == null) {
@@ -120,11 +122,11 @@ fun TrainingScreen(
 
         // 1. Voice calibration & enrollment
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = LeoControlShape,
             color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            tonalElevation = 0.dp,
+            modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -153,12 +155,21 @@ fun TrainingScreen(
                     value = targetPhrase,
                     onValueChange = { targetPhrase = it },
                     singleLine = false,
+                    shape = LeoControlShape,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { selectSentence(sentenceIndex - 1) }) { Text("Prev") }
-                    OutlinedButton(onClick = { selectSentence(sentenceIndex + 1) }) { Text("Next") }
+                    OutlinedButton(
+                        onClick = { selectSentence(sentenceIndex - 1) },
+                        shape = LeoControlShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) { Text("Prev") }
+                    OutlinedButton(
+                        onClick = { selectSentence(sentenceIndex + 1) },
+                        shape = LeoControlShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) { Text("Next") }
                     Button(
                         onClick = {
                             if (isCapturingSample) return@Button
@@ -168,6 +179,7 @@ fun TrainingScreen(
                                 micLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             }
                         },
+                        shape = LeoControlShape,
                         enabled = !isCapturingSample
                     ) {
                         if (isCapturingSample) {
@@ -230,6 +242,7 @@ fun TrainingScreen(
                 onValueChange = { misheardInput = it },
                 placeholder = { Text("Misheard") },
                 singleLine = true,
+                shape = LeoControlShape,
                 modifier = Modifier.weight(1f)
             )
             OutlinedTextField(
@@ -237,6 +250,7 @@ fun TrainingScreen(
                 onValueChange = { intendedInput = it },
                 placeholder = { Text("Meant") },
                 singleLine = true,
+                shape = LeoControlShape,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -249,6 +263,8 @@ fun TrainingScreen(
                     intendedInput = ""
                 }
             },
+            shape = LeoControlShape,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             enabled = misheardInput.isNotBlank() && intendedInput.isNotBlank()
         ) {
             Text("Save Correction")
@@ -259,8 +275,9 @@ fun TrainingScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 6.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                    .clip(LeoControlShape)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, LeoControlShape)
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -314,12 +331,16 @@ fun TrainingScreen(
         }
 
         Spacer(modifier = Modifier.height(14.dp))
-        OutlinedButton(onClick = {
-            scope.launch {
-                trainer.resetAllTraining()
-                trainingMsg = "Training data cleared."
-            }
-        }) {
+        OutlinedButton(
+            onClick = {
+                scope.launch {
+                    trainer.resetAllTraining()
+                    trainingMsg = "Training data cleared."
+                }
+            },
+            shape = LeoControlShape,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
             Text("Reset Training Data")
         }
 

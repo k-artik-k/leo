@@ -112,8 +112,10 @@ class LocalVoicePackManager(private val context: Context) {
     private val _states = MutableStateFlow<Map<String, VoicePackInstallState>>(emptyMap())
     val states: StateFlow<Map<String, VoicePackInstallState>> = _states.asStateFlow()
 
+    private val packIoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     init {
-        refreshStates()
+        packIoScope.launch { refreshStates() }
     }
 
     fun refreshStates() {
@@ -143,15 +145,7 @@ class LocalVoicePackManager(private val context: Context) {
         val tempTar = File(context.cacheDir, "${pack.id}.tar.bz2")
         try {
             rootDir.mkdirs()
-            val conn = (URL(pack.archiveUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                connectTimeout = 15_000
-                readTimeout = 30_000
-            }
-            conn.connect()
-            if (conn.responseCode !in 200..299) {
-                throw IllegalStateException("HTTP ${conn.responseCode} downloading voice pack")
-            }
+            val conn = openSafeHttpsConnection(pack.archiveUrl)
             val totalBytes = conn.contentLengthLong.coerceAtLeast(1L)
             var downloaded = 0L
             conn.inputStream.use { input ->
@@ -160,27 +154,40 @@ class LocalVoicePackManager(private val context: Context) {
                     while (true) {
                         val n = input.read(buf)
                         if (n <= 0) break
-                        out.write(buf, 0, n)
                         downloaded += n
+                        if (downloaded > MAX_ARCHIVE_BYTES) {
+                            throw SecurityException("Voice pack exceeds maximum allowed download size")
+                        }
+                        out.write(buf, 0, n)
                         val frac = (downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 0.8f)
                         updatePackState(pack.id, VoicePackInstallState.Downloading(frac, "Downloading ${(downloaded / (1024 * 1024))} MB..."))
                     }
                 }
             }
+            conn.disconnect()
 
             updatePackState(pack.id, VoicePackInstallState.Downloading(0.85f, "Unpacking offline voice pack..."))
             val targetDir = packDir(pack)
             if (targetDir.exists()) targetDir.deleteRecursively()
+            val canonicalRootPrefix = rootDir.canonicalFile.path + File.separator
+            var totalExtracted = 0L
 
             tempTar.inputStream().use { fis ->
                 BufferedInputStream(fis).use { bis ->
                     BZip2CompressorInputStream(bis).use { bzip ->
                         TarArchiveInputStream(bzip).use { tar ->
                             var entry = tar.nextEntry
+                            val copyBuf = ByteArray(16 * 1024)
                             while (entry != null) {
+                                if (entry.isSymbolicLink || entry.isLink) {
+                                    throw SecurityException("Blocked archive link entry")
+                                }
                                 val outFile = File(rootDir, entry.name)
-                                // Guard against path traversal
-                                if (!outFile.canonicalPath.startsWith(rootDir.canonicalPath)) {
+                                val outCanonical = outFile.canonicalFile.path
+                                // Guard against Zip-Slip path traversal using separator boundary
+                                if (!outCanonical.startsWith(canonicalRootPrefix) &&
+                                    outCanonical != rootDir.canonicalFile.path
+                                ) {
                                     throw SecurityException("Invalid archive path")
                                 }
                                 if (entry.isDirectory) {
@@ -188,7 +195,15 @@ class LocalVoicePackManager(private val context: Context) {
                                 } else {
                                     outFile.parentFile?.mkdirs()
                                     FileOutputStream(outFile).use { fos ->
-                                        tar.copyTo(fos)
+                                        while (true) {
+                                            val n = tar.read(copyBuf)
+                                            if (n <= 0) break
+                                            totalExtracted += n
+                                            if (totalExtracted > MAX_UNPACKED_BYTES) {
+                                                throw SecurityException("Voice pack exceeds maximum unpacked size")
+                                            }
+                                            fos.write(copyBuf, 0, n)
+                                        }
                                     }
                                 }
                                 entry = tar.nextEntry
@@ -219,6 +234,40 @@ class LocalVoicePackManager(private val context: Context) {
     private fun folderBytes(dir: File): Long {
         if (!dir.exists()) return 0L
         return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
+    private fun openSafeHttpsConnection(startUrl: String): HttpURLConnection {
+        var current = startUrl
+        repeat(5) {
+            val url = URL(current)
+            if (!url.protocol.equals("https", ignoreCase = true)) {
+                throw SecurityException("Blocked non-HTTPS voice pack URL")
+            }
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 15_000
+                readTimeout = 30_000
+            }
+            conn.connect()
+            val code = conn.responseCode
+            if (code in 300..399) {
+                val loc = conn.getHeaderField("Location")?.trim()
+                conn.disconnect()
+                if (loc.isNullOrBlank()) throw IllegalStateException("Empty redirect location")
+                current = URL(url, loc).toString()
+            } else if (code in 200..299) {
+                return conn
+            } else {
+                conn.disconnect()
+                throw IllegalStateException("HTTP $code downloading voice pack")
+            }
+        }
+        throw IllegalStateException("Too many redirects downloading voice pack")
+    }
+
+    private companion object {
+        const val MAX_ARCHIVE_BYTES = 180L * 1024L * 1024L
+        const val MAX_UNPACKED_BYTES = 260L * 1024L * 1024L
     }
 }
 

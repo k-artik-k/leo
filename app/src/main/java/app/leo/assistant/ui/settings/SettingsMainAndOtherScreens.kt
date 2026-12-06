@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,8 +25,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -76,6 +75,7 @@ import app.leo.assistant.storage.UiDensity
 import app.leo.assistant.ui.components.LeoBrandMark
 import app.leo.assistant.ui.components.LeoListeningIndicator
 import app.leo.assistant.ui.floating.FloatingAssistantOverlayService
+import app.leo.assistant.ui.theme.LeoControlShape
 import app.leo.assistant.ui.theme.LocalLeoMetrics
 import kotlinx.coroutines.launch
 
@@ -142,6 +142,7 @@ fun SettingsRootScreen(
                     placeholder = { Text("Search settings") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     singleLine = true,
+                    shape = LeoControlShape,
                     modifier = Modifier.fillMaxWidth()
                 )
                 matches.forEach { cat ->
@@ -214,13 +215,18 @@ fun GeneralSettingsScreen(
             onValueChange = { nameDraft = it },
             label = { Text("Assistant Display Name") },
             singleLine = true,
+            shape = LeoControlShape,
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(modifier = Modifier.height(6.dp))
-        OutlinedButton(onClick = {
-            val clean = nameDraft.trim().take(24).ifBlank { "Leo" }
-            scope.launch { onUpdatePrefs { it.copy(assistantDisplayName = clean) } }
-        }) { Text("Save Name") }
+        OutlinedButton(
+            onClick = {
+                val clean = nameDraft.trim().take(24).ifBlank { "Leo" }
+                scope.launch { onUpdatePrefs { it.copy(assistantDisplayName = clean) } }
+            },
+            shape = LeoControlShape,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) { Text("Save Name") }
 
         SettingsChipSelector(
             title = "Start Screen",
@@ -283,8 +289,16 @@ fun GeneralSettingsScreen(
 
         SettingsSectionTitle("Reset & About")
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(onClick = { showResetPrefsConfirm = true }) { Text("Reset Preferences") }
-            OutlinedButton(onClick = { showClearEggsConfirm = true }) { Text("Clear Easter Eggs") }
+            OutlinedButton(
+                onClick = { showResetPrefsConfirm = true },
+                shape = LeoControlShape,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) { Text("Reset Preferences") }
+            OutlinedButton(
+                onClick = { showClearEggsConfirm = true },
+                shape = LeoControlShape,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) { Text("Clear Easter Eggs") }
         }
         Spacer(modifier = Modifier.height(14.dp))
         Text(
@@ -313,12 +327,12 @@ fun AppearanceSettingsScreen(
     ) {
         // Live appearance preview
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = LeoControlShape,
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 2.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -362,18 +376,18 @@ fun AppearanceSettingsScreen(
 
         Text("Accent Color", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
         Spacer(modifier = Modifier.height(6.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             AccentColorOption.entries.forEach { acc ->
                 val selected = prefs.accentColor == acc && !prefs.useDynamicColors
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
+                        .size(34.dp)
+                        .clip(LeoControlShape)
                         .background(Color(acc.primaryHex))
                         .border(
-                            width = if (selected) 3.dp else 1.dp,
+                            width = if (selected) 2.5.dp else 1.dp,
                             color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
-                            shape = CircleShape
+                            shape = LeoControlShape
                         )
                         .clickable {
                             scope.launch { onUpdatePrefs { it.copy(accentColor = acc, useDynamicColors = false) } }
@@ -469,8 +483,10 @@ fun FloatingWindowSettingsScreen(
             .padding(horizontal = metrics.horizontalPadding, vertical = 12.dp)
     ) {
         Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            shape = LeoControlShape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            tonalElevation = 0.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
@@ -484,9 +500,13 @@ fun FloatingWindowSettingsScreen(
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                OutlinedButton(onClick = {
-                    context.startActivity(permissionManager.createSettingsIntent(PermissionType.OVERLAY))
-                }) {
+                OutlinedButton(
+                    onClick = {
+                        context.startActivity(permissionManager.createSettingsIntent(PermissionType.OVERLAY))
+                    },
+                    shape = LeoControlShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
                     Text(if (hasOverlay) "Manage Overlay Access" else "Grant Display Over Other Apps")
                 }
             }
@@ -583,7 +603,11 @@ fun FloatingWindowSettingsScreen(
             onCheckedChange = { c -> scope.launch { onUpdatePrefs { it.copy(keepPanelVisibleDuringOps = c) } } }
         )
         Spacer(modifier = Modifier.height(10.dp))
-        OutlinedButton(onClick = { scope.launch { onResetFloatingDefaults() } }) {
+        OutlinedButton(
+            onClick = { scope.launch { onResetFloatingDefaults() } },
+            shape = LeoControlShape,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
             Text("Reset Floating Window Settings")
         }
         Spacer(modifier = Modifier.height(24.dp))
@@ -635,7 +659,11 @@ fun EasterEggsSettingsScreen(
             onCheckedChange = { c -> scope.launch { onUpdatePrefs { it.copy(easterEggSoundEnabled = c) } } }
         )
         Spacer(modifier = Modifier.height(10.dp))
-        OutlinedButton(onClick = { confirmClear = true }) {
+        OutlinedButton(
+            onClick = { confirmClear = true },
+            shape = LeoControlShape,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
             Text("Reset Discovery Progress")
         }
     }
@@ -683,8 +711,10 @@ fun NotificationsRemindersSettingsScreen(
             .padding(horizontal = metrics.horizontalPadding, vertical = 12.dp)
     ) {
         Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            shape = LeoControlShape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            tonalElevation = 0.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
@@ -695,9 +725,13 @@ fun NotificationsRemindersSettingsScreen(
                 )
                 if (!exactGranted) {
                     Spacer(modifier = Modifier.height(6.dp))
-                    OutlinedButton(onClick = {
-                        context.startActivity(permissionManager.createSettingsIntent(PermissionType.EXACT_ALARMS))
-                    }) {
+                    OutlinedButton(
+                        onClick = {
+                            context.startActivity(permissionManager.createSettingsIntent(PermissionType.EXACT_ALARMS))
+                        },
+                        shape = LeoControlShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
                         Text("Allow Exact Alarms")
                     }
                 }
@@ -730,14 +764,17 @@ fun NotificationsRemindersSettingsScreen(
         )
 
         Spacer(modifier = Modifier.height(10.dp))
-        Button(onClick = {
-            if (notifGranted || PermissionType.NOTIFICATIONS.runtimePermission == null) {
-                reminderScheduler.showImmediateReminderNotification("Test reminder from Leo", prefs)
-                testNotice = "Sent test reminder notification."
-            } else {
-                notifPermLauncher.launch(PermissionType.NOTIFICATIONS.runtimePermission)
-            }
-        }) {
+        Button(
+            onClick = {
+                if (notifGranted || PermissionType.NOTIFICATIONS.runtimePermission == null) {
+                    reminderScheduler.showImmediateReminderNotification("Test reminder from Leo", prefs)
+                    testNotice = "Sent test reminder notification."
+                } else {
+                    notifPermLauncher.launch(PermissionType.NOTIFICATIONS.runtimePermission)
+                }
+            },
+            shape = LeoControlShape
+        ) {
             Text("Send Test Reminder Notification")
         }
         testNotice?.let {
@@ -768,11 +805,11 @@ fun PerformanceDiagnosticsSettingsScreen(
             .padding(horizontal = metrics.horizontalPadding, vertical = 12.dp)
     ) {
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = LeoControlShape,
             color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            tonalElevation = 0.dp,
+            modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -813,24 +850,31 @@ fun PerformanceDiagnosticsSettingsScreen(
 
         Spacer(modifier = Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(onClick = {
-                val freed = diagnosticsCollector.clearTempCaches()
-                snapshot = diagnosticsCollector.collect(prefs)
-                actionMsg = "Cleared ${DiagnosticsCollector.formatMb(freed)} of temporary cache."
-            }) {
+            OutlinedButton(
+                onClick = {
+                    val freed = diagnosticsCollector.clearTempCaches()
+                    snapshot = diagnosticsCollector.collect(prefs)
+                    actionMsg = "Cleared ${DiagnosticsCollector.formatMb(freed)} of temporary cache."
+                },
+                shape = LeoControlShape,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
                 Text("Clear Temp Cache")
             }
-            Button(onClick = {
-                val report = diagnosticsCollector.exportScrubbedReport(snapshot)
-                val cm = context.getSystemService(ClipboardManager::class.java)
-                cm?.setPrimaryClip(ClipData.newPlainText("Leo Diagnostics", report))
-                val share = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, report)
-                }
-                context.startActivity(Intent.createChooser(share, "Share Privacy-Scrubbed Diagnostics"))
-                actionMsg = "Copied & opened share sheet for privacy-scrubbed report."
-            }) {
+            Button(
+                onClick = {
+                    val report = diagnosticsCollector.exportScrubbedReport(snapshot)
+                    val cm = context.getSystemService(ClipboardManager::class.java)
+                    cm?.setPrimaryClip(ClipData.newPlainText("Leo Diagnostics", report))
+                    val share = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, report)
+                    }
+                    context.startActivity(Intent.createChooser(share, "Share Privacy-Scrubbed Diagnostics"))
+                    actionMsg = "Copied & opened share sheet for privacy-scrubbed report."
+                },
+                shape = LeoControlShape
+            ) {
                 Text("Export Scrubbed Report")
             }
         }

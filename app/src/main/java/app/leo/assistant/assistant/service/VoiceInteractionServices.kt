@@ -1,9 +1,12 @@
 package app.leo.assistant.assistant.service
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.service.voice.VoiceInteractionService
 import android.service.voice.VoiceInteractionSession
 import android.service.voice.VoiceInteractionSessionService
@@ -36,10 +39,47 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.lang.ref.WeakReference
 
-class LeoVoiceInteractionService : VoiceInteractionService()
+class LeoVoiceInteractionService : VoiceInteractionService() {
+
+    override fun onReady() {
+        super.onReady()
+        instanceRef = WeakReference(this)
+    }
+
+    override fun onShutdown() {
+        instanceRef = null
+        super.onShutdown()
+    }
+
+    fun triggerDirectScreenSearch(): Boolean = runCatching {
+        val args = Bundle().apply {
+            putBoolean(EXTRA_DIRECT_SCREEN_SEARCH, true)
+        }
+        showSession(args, VoiceInteractionSession.SHOW_WITH_SCREENSHOT)
+        true
+    }.getOrDefault(false)
+
+    companion object {
+        const val EXTRA_DIRECT_SCREEN_SEARCH = "extra_direct_screen_search"
+
+        @Volatile
+        private var instanceRef: WeakReference<LeoVoiceInteractionService>? = null
+
+        fun isReady(): Boolean = instanceRef?.get() != null
+
+        fun isConfiguredAsActiveService(context: Context): Boolean = runCatching {
+            isActiveService(context, ComponentName(context, LeoVoiceInteractionService::class.java))
+        }.getOrDefault(false)
+
+        fun requestDirectScreenSearch(): Boolean =
+            instanceRef?.get()?.triggerDirectScreenSearch() == true
+    }
+}
 
 class LeoVoiceInteractionSessionService : VoiceInteractionSessionService() {
     override fun onNewSession(args: Bundle?): VoiceInteractionSession = LeoVoiceInteractionSession(this)
@@ -59,6 +99,9 @@ class LeoVoiceInteractionSession(context: Context) :
     override val savedStateRegistry: SavedStateRegistry get() = savedStateController.savedStateRegistry
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var isDirectScreenSearch = false
+    private var directSearchHandled = false
+    private var directSearchTimeoutJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -66,7 +109,16 @@ class LeoVoiceInteractionSession(context: Context) :
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
     }
 
+    override fun onPrepareShow(args: Bundle?, showFlags: Int) {
+        super.onPrepareShow(args, showFlags)
+        isDirectScreenSearch = args?.getBoolean(LeoVoiceInteractionService.EXTRA_DIRECT_SCREEN_SEARCH, false) == true
+        directSearchHandled = false
+    }
+
     override fun onCreateContentView(): View {
+        if (isDirectScreenSearch) {
+            return View(context)
+        }
         val app = context.applicationContext as LeoApplication
         val coordinator = app.sessionCoordinator
         coordinator.onRequestDismissSurface = { finish() }
@@ -135,8 +187,32 @@ class LeoVoiceInteractionSession(context: Context) :
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        if (args?.getBoolean(LeoVoiceInteractionService.EXTRA_DIRECT_SCREEN_SEARCH, false) == true) {
+            isDirectScreenSearch = true
+        }
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+
+        if (isDirectScreenSearch) {
+            directSearchTimeoutJob?.cancel()
+            directSearchTimeoutJob = scope.launch {
+                delay(2400L)
+                if (!directSearchHandled) {
+                    directSearchHandled = true
+                    ScreenSearchBridge.setCapturing(false)
+                    runCatching {
+                        startAssistantActivity(
+                            Intent(context, ScreenSearchActivity::class.java).apply {
+                                putExtra(ScreenSearchActivity.EXTRA_SKIP_ASSIST_SESSION, true)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                            }
+                        )
+                    }
+                    finish()
+                }
+            }
+            return
+        }
 
         val app = context.applicationContext as LeoApplication
         scope.launch {
@@ -149,15 +225,70 @@ class LeoVoiceInteractionSession(context: Context) :
 
     override fun onHandleScreenshot(screenshot: Bitmap?) {
         super.onHandleScreenshot(screenshot)
-        ScreenSearchBridge.setAssistScreenshot(screenshot)
+        if (!isDirectScreenSearch) {
+            ScreenSearchBridge.setAssistScreenshot(screenshot)
+            return
+        }
+        if (directSearchHandled) return
+        directSearchHandled = true
+        directSearchTimeoutJob?.cancel()
+
+        val app = context.applicationContext as LeoApplication
+        if (screenshot == null || screenshot.isRecycled) {
+            ScreenSearchBridge.setCapturing(false)
+            runCatching {
+                startAssistantActivity(
+                    Intent(context, ScreenSearchActivity::class.java).apply {
+                        putExtra(ScreenSearchActivity.EXTRA_SKIP_ASSIST_SESSION, true)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                    }
+                )
+            }
+            finish()
+            return
+        }
+
+        val copyBmp = runCatching { screenshot.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+        scope.launch {
+            try {
+                if (copyBmp != null) {
+                    val uri = ScreenSearchBridge.saveBitmapForLens(context, copyBmp)
+                    copyBmp.recycle()
+                    ScreenSearchBridge.setCapturing(false)
+                    if (uri != null) {
+                        val (ok, _) = app.searchExecutor.searchImageInGoogleLens(uri, callerContext = context)
+                        if (ok) {
+                            finish()
+                            return@launch
+                        }
+                    }
+                }
+                ScreenSearchBridge.setCapturing(false)
+                runCatching {
+                    startAssistantActivity(
+                        Intent(context, ScreenSearchActivity::class.java).apply {
+                            putExtra(ScreenSearchActivity.EXTRA_SKIP_ASSIST_SESSION, true)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                }
+                finish()
+            } catch (_: Throwable) {
+                ScreenSearchBridge.setCapturing(false)
+                finish()
+            }
+        }
     }
 
     override fun onHide() {
+        directSearchTimeoutJob?.cancel()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         val app = context.applicationContext as LeoApplication
-        app.sessionCoordinator.endSession()
-        ScreenSearchBridge.clearAssistScreenshot()
+        if (!isDirectScreenSearch) {
+            app.sessionCoordinator.endSession()
+            ScreenSearchBridge.clearAssistScreenshot()
+        }
         super.onHide()
     }
 

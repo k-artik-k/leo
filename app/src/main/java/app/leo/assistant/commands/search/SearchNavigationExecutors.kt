@@ -58,10 +58,12 @@ class SearchAndWeatherExecutor(
         if (forceGoogle) {
             return "https://www.google.com/search?q=$encoded"
         }
-        val template = when (prefs.searchProvider) {
-            SearchProviderOption.CUSTOM -> prefs.customSearchUrl.ifBlank { SearchProviderOption.GOOGLE.urlTemplate }
+        val prefsTemplate = when (prefs.searchProvider) {
+            SearchProviderOption.CUSTOM -> sanitizeCustomTemplate(prefs.customSearchUrl)
+                ?: SearchProviderOption.GOOGLE.urlTemplate
             else -> prefs.searchProvider.urlTemplate
         }
+        val template = prefsTemplate
         return if (template.contains("{query}")) {
             template.replace("{query}", encoded)
         } else {
@@ -69,8 +71,28 @@ class SearchAndWeatherExecutor(
         }
     }
 
+    private fun sanitizeCustomTemplate(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return null
+        val lower = trimmed.lowercase()
+        if (!lower.startsWith("https://") && !lower.startsWith("http://")) return null
+        val parsed = runCatching { Uri.parse(trimmed.replace("{query}", "test")) }.getOrNull() ?: return null
+        if (parsed.host.isNullOrBlank()) return null
+        return trimmed
+    }
+
+    fun isSafeWebUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        val parsed = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return false
+        val scheme = parsed.scheme?.lowercase() ?: return false
+        return (scheme == "https" || scheme == "http") && !parsed.host.isNullOrBlank()
+    }
+
     fun openUrl(url: String, prefs: LeoPreferences, labelForUser: String = "search"): Pair<Boolean, String> {
-        val uri = Uri.parse(url)
+        if (!isSafeWebUrl(url)) {
+            return false to "Blocked unsafe URL scheme for $labelForUser."
+        }
+        val uri = Uri.parse(url.trim())
         val baseIntent = Intent(Intent.ACTION_VIEW, uri).apply {
             addCategory(Intent.CATEGORY_BROWSABLE)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

@@ -30,10 +30,10 @@ import app.leo.assistant.storage.UiDensity
 
 data class LeoMetrics(
     val density: UiDensity = UiDensity.STANDARD,
-    val horizontalPadding: Dp = 18.dp,
-    val verticalGap: Dp = 12.dp,
-    val itemMinHeight: Dp = 54.dp,
-    val cornerRadius: Dp = 14.dp,
+    val horizontalPadding: Dp = 16.dp,
+    val verticalGap: Dp = 10.dp,
+    val itemMinHeight: Dp = 50.dp,
+    val cornerRadius: Dp = 6.dp,
     val reducedMotion: Boolean = false,
     val animationIntensity: AnimationIntensity = AnimationIntensity.FULL,
     val isAmoled: Boolean = false
@@ -41,11 +41,14 @@ data class LeoMetrics(
 
 val LocalLeoMetrics = staticCompositionLocalOf { LeoMetrics() }
 
+val LeoControlShape = RoundedCornerShape(6.dp)
+
 private fun buildLightScheme(accent: AccentColorOption): ColorScheme {
     val primary = Color(accent.primaryHex)
     val secondary = Color(accent.secondaryHex)
-    val container = if (accent == AccentColorOption.CLASSIC_BLUE) Color(0xFFDBEAFE) else lightenColor(primary, 0.84f)
-    val onContainer = if (accent == AccentColorOption.CLASSIC_BLUE) Color(0xFF1E3A8A) else Color(0xFF0F172A)
+    val neutralSlateBg = Color(0xFFF7F8FA)
+    val container = mixColors(primary, Color.White, 0.88f)
+    val onContainer = mixColors(primary, Color(0xFF0F172A), 0.55f)
     return lightColorScheme(
         primary = primary,
         onPrimary = Color.White,
@@ -53,56 +56,66 @@ private fun buildLightScheme(accent: AccentColorOption): ColorScheme {
         onPrimaryContainer = onContainer,
         secondary = secondary,
         onSecondary = Color.White,
-        secondaryContainer = Color(0xFFFEF3C7),
-        onSecondaryContainer = Color(0xFF111827),
-        background = Color(0xFFFFFFFF),
-        onBackground = Color(0xFF111827),
+        secondaryContainer = Color(0xFFEBECEF),
+        onSecondaryContainer = Color(0xFF111317),
+        background = neutralSlateBg,
+        onBackground = Color(0xFF111317),
         surface = Color(0xFFFFFFFF),
-        onSurface = Color(0xFF111827),
-        surfaceVariant = Color(0xFFF3F4F6),
-        onSurfaceVariant = Color(0xFF4B5563),
-        outline = Color(0xFFE5E7EB),
-        outlineVariant = Color(0xFFEBEEF2),
-        error = Color(0xFFDC2626),
+        onSurface = Color(0xFF111317),
+        surfaceVariant = Color(0xFFEEF0F3),
+        onSurfaceVariant = Color(0xFF525866),
+        outline = Color(0xFFD5DAE2),
+        outlineVariant = Color(0xFFE4E7EC),
+        error = Color(0xFFB91C1C),
         onError = Color.White
     )
 }
 
 private fun buildDarkScheme(accent: AccentColorOption, amoled: Boolean): ColorScheme {
-    val primary = if (accent == AccentColorOption.CLASSIC_BLUE) Color(0xFF60A5FA) else lightenColor(Color(accent.primaryHex), 0.30f)
-    val secondary = lightenColor(Color(accent.secondaryHex), 0.20f)
-    val bg = if (amoled) Color(0xFF000000) else Color(0xFF16181D)
-    val surface = if (amoled) Color(0xFF0A0C10) else Color(0xFF1F222A)
-    val surfaceVar = if (amoled) Color(0xFF171A21) else Color(0xFF2B2F3A)
-    val container = if (accent == AccentColorOption.CLASSIC_BLUE) Color(0xFF1E3A8A) else Color(0xFF1E293B)
-    val onContainer = if (accent == AccentColorOption.CLASSIC_BLUE) Color(0xFFDBEAFE) else primary
+    val primary = when (accent) {
+        AccentColorOption.GRAPHITE -> Color(0xFFA1A1AA)
+        AccentColorOption.COBALT_TEAL -> Color(0xFF2DD4BF)
+        AccentColorOption.CLASSIC_BLUE -> Color(0xFF60A5FA)
+        AccentColorOption.WARM_AMBER -> Color(0xFFF59E0B)
+        AccentColorOption.CRIMSON -> Color(0xFFF87171)
+    }
+    val secondary = Color(0xFF9CA3B0)
+    val bg = if (amoled) Color(0xFF000000) else Color(0xFF111316)
+    val surface = if (amoled) Color(0xFF0B0D0F) else Color(0xFF181B20)
+    val surfaceVar = if (amoled) Color(0xFF14171C) else Color(0xFF22262D)
+    val container = mixColors(Color(accent.primaryHex), surface, 0.78f)
+    val onContainer = Color(0xFFF1F5F9)
     return darkColorScheme(
         primary = primary,
-        onPrimary = Color(0xFF082F49),
+        onPrimary = Color(0xFF0B1114),
         primaryContainer = container,
         onPrimaryContainer = onContainer,
         secondary = secondary,
-        onSecondary = Color(0xFF1E1403),
-        secondaryContainer = Color(0xFF3F3518),
-        onSecondaryContainer = Color(0xFFF3F4F6),
+        onSecondary = Color(0xFF111316),
+        secondaryContainer = Color(0xFF22262D),
+        onSecondaryContainer = Color(0xFFE5E7EB),
         background = bg,
-        onBackground = Color(0xFFF8FAFC),
+        onBackground = Color(0xFFF1F3F6),
         surface = surface,
-        onSurface = Color(0xFFF8FAFC),
+        onSurface = Color(0xFFF1F3F6),
         surfaceVariant = surfaceVar,
-        onSurfaceVariant = Color(0xFFCBD5E1),
-        outline = Color(0xFF374151),
-        outlineVariant = Color(0xFF2B303B),
-        error = Color(0xFFFCA5A5),
-        onError = Color(0xFF7F1D1D)
+        onSurfaceVariant = Color(0xFF9CA3B0),
+        outline = if (amoled) Color(0xFF262A32) else Color(0xFF2E333C),
+        outlineVariant = Color(0xFF242830),
+        error = Color(0xFFF87171),
+        onError = Color(0xFF450A0A)
     )
 }
 
-private fun lightenColor(color: Color, factor: Float): Color {
-    val r = color.red + (1f - color.red) * factor
-    val g = color.green + (1f - color.green) * factor
-    val b = color.blue + (1f - color.blue) * factor
-    return Color(r.coerceIn(0f, 1f), g.coerceIn(0f, 1f), b.coerceIn(0f, 1f), color.alpha)
+private fun mixColors(a: Color, b: Color, weightB: Float): Color {
+    val w = weightB.coerceIn(0f, 1f)
+    val inv = 1f - w
+    return Color(
+        red = (a.red * inv + b.red * w).coerceIn(0f, 1f),
+        green = (a.green * inv + b.green * w).coerceIn(0f, 1f),
+        blue = (a.blue * inv + b.blue * w).coerceIn(0f, 1f),
+        alpha = 1f
+    )
 }
 
 private fun scaledTypography(scale: Float): Typography = Typography(
@@ -186,30 +199,30 @@ fun LeoTheme(
     val metrics = when (prefs.uiDensity) {
         UiDensity.COMPACT -> LeoMetrics(
             density = prefs.uiDensity,
-            horizontalPadding = 14.dp,
-            verticalGap = 8.dp,
-            itemMinHeight = 46.dp,
-            cornerRadius = 12.dp,
+            horizontalPadding = 12.dp,
+            verticalGap = 6.dp,
+            itemMinHeight = 44.dp,
+            cornerRadius = 4.dp,
             reducedMotion = prefs.reducedMotion,
             animationIntensity = prefs.animationIntensity,
             isAmoled = amoled
         )
         UiDensity.STANDARD -> LeoMetrics(
             density = prefs.uiDensity,
-            horizontalPadding = 18.dp,
-            verticalGap = 12.dp,
-            itemMinHeight = 54.dp,
-            cornerRadius = 14.dp,
+            horizontalPadding = 16.dp,
+            verticalGap = 10.dp,
+            itemMinHeight = 50.dp,
+            cornerRadius = 6.dp,
             reducedMotion = prefs.reducedMotion,
             animationIntensity = prefs.animationIntensity,
             isAmoled = amoled
         )
         UiDensity.COMFORTABLE -> LeoMetrics(
             density = prefs.uiDensity,
-            horizontalPadding = 22.dp,
-            verticalGap = 16.dp,
-            itemMinHeight = 62.dp,
-            cornerRadius = 16.dp,
+            horizontalPadding = 20.dp,
+            verticalGap = 12.dp,
+            itemMinHeight = 56.dp,
+            cornerRadius = 8.dp,
             reducedMotion = prefs.reducedMotion,
             animationIntensity = prefs.animationIntensity,
             isAmoled = amoled
@@ -217,9 +230,11 @@ fun LeoTheme(
     }
 
     val shapes = Shapes(
-        small = RoundedCornerShape(10.dp),
+        extraSmall = RoundedCornerShape(4.dp),
+        small = RoundedCornerShape(4.dp),
         medium = RoundedCornerShape(metrics.cornerRadius),
-        large = RoundedCornerShape(metrics.cornerRadius + 4.dp)
+        large = RoundedCornerShape(metrics.cornerRadius + 2.dp),
+        extraLarge = RoundedCornerShape(metrics.cornerRadius + 4.dp)
     )
 
     CompositionLocalProvider(LocalLeoMetrics provides metrics) {

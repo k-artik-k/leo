@@ -95,9 +95,9 @@ enum class PermissionType(
         isSpecialAccess = true
     ),
     SCREEN_SEARCH_ACCESSIBILITY(
-        title = "Instant Screen Search",
-        purpose = "Snap screen with zero 'Start now' popups.",
-        dependentFeatures = "Zero-prompt Search screen",
+        title = "Accessibility Screen Search",
+        purpose = "Optional service to snap screen without 'Start now'. Sideloaded APKs require App Info -> Allow restricted settings first.",
+        dependentFeatures = "Zero-prompt Search screen (alternative: Set Default Assistant)",
         isSpecialAccess = true
     )
 }
@@ -193,6 +193,11 @@ class LeoPermissionManager(private val context: Context) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
     }
+
+    fun createAppInfoIntent(): Intent =
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
 
     fun createBatteryOptimizationSettingsIntent(): Intent =
         Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {

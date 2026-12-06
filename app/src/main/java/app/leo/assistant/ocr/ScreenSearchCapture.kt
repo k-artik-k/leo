@@ -29,6 +29,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -71,6 +72,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.leo.assistant.LeoApplication
 import app.leo.assistant.R
+import app.leo.assistant.assistant.activation.RoleAssistantHelper
+import app.leo.assistant.assistant.service.LeoVoiceInteractionService
 import app.leo.assistant.reminders.LeoNotificationChannels
 import app.leo.assistant.storage.LeoPreferences
 import app.leo.assistant.ui.theme.LeoTheme
@@ -92,7 +95,8 @@ import kotlin.coroutines.resume
 data class ScreenScanOutcome(
     val snapshotUri: Uri? = null,
     val error: String? = null,
-    val projectionExpired: Boolean = false
+    val projectionExpired: Boolean = false,
+    val lensLaunched: Boolean = false
 )
 
 /**
@@ -450,9 +454,9 @@ class ScreenCaptureService : Service() {
                     val (ok, msg) = app.searchExecutor.searchImageInGoogleLens(savedUri, callerContext = this@ScreenCaptureService)
                     ScreenSearchBridge.setCapturing(false)
                     if (ok) {
-                        activeCallback?.invoke(ScreenScanOutcome(snapshotUri = savedUri))
+                        activeCallback?.invoke(ScreenScanOutcome(snapshotUri = savedUri, lensLaunched = true))
                     } else {
-                        activeCallback?.invoke(ScreenScanOutcome(error = msg))
+                        activeCallback?.invoke(ScreenScanOutcome(snapshotUri = savedUri, error = msg, lensLaunched = false))
                     }
                 } else {
                     ScreenSearchBridge.setCapturing(false)
@@ -627,17 +631,22 @@ class ScreenSearchActivity : ComponentActivity() {
         setContent {
             val prefs by app.preferencesRepository.preferences.collectAsStateWithLifecycle(LeoPreferences())
             val lifecycleOwner = LocalLifecycleOwner.current
+            val roleHelper = remember { RoleAssistantHelper(this@ScreenSearchActivity) }
             var errorMessage by remember { mutableStateOf<String?>(null) }
             var showDirectSetupSheet by remember { mutableStateOf(false) }
             var openedAccessibilityForSetup by remember { mutableStateOf(false) }
+            var openedRoleForSetup by remember { mutableStateOf(false) }
             var requestAttempt by remember { mutableIntStateOf(0) }
             val extTrigger = triggerSignal.intValue
 
             DisposableEffect(lifecycleOwner) {
                 val obs = LifecycleEventObserver { _, event ->
-                    if (event == Lifecycle.Event.ON_RESUME && openedAccessibilityForSetup) {
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        val accReady = openedAccessibilityForSetup && LeoScreenAccessibilityService.isConnected()
+                        val roleReady = openedRoleForSetup && (LeoVoiceInteractionService.isReady() || roleHelper.isDefaultAssistant())
                         openedAccessibilityForSetup = false
-                        if (LeoScreenAccessibilityService.isConnected()) {
+                        openedRoleForSetup = false
+                        if (accReady || roleReady) {
                             showDirectSetupSheet = false
                             errorMessage = null
                             requestAttempt++
@@ -650,6 +659,16 @@ class ScreenSearchActivity : ComponentActivity() {
 
             lateinit var launchConsentPrompt: () -> Unit
 
+            val roleSetupLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.StartActivityForResult()
+            ) {
+                if (LeoVoiceInteractionService.isReady() || roleHelper.isDefaultAssistant()) {
+                    showDirectSetupSheet = false
+                    errorMessage = null
+                    requestAttempt++
+                }
+            }
+
             val captureLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.StartActivityForResult()
             ) { res ->
@@ -659,7 +678,13 @@ class ScreenSearchActivity : ComponentActivity() {
                     ScreenCaptureService.activeCallback = { result ->
                         ScreenSearchBridge.setCapturing(false)
                         if (result.snapshotUri != null) {
-                            finishAndRemoveTask()
+                            val launched = result.lensLaunched ||
+                                app.searchExecutor.searchImageInGoogleLens(result.snapshotUri, callerContext = this@ScreenSearchActivity).first
+                            if (launched) {
+                                finishAndRemoveTask()
+                            } else {
+                                errorMessage = result.error ?: "Google Lens unavailable on this device."
+                            }
                         } else {
                             errorMessage = result.error ?: "Could not capture screen."
                         }
@@ -720,7 +745,17 @@ class ScreenSearchActivity : ComponentActivity() {
                     }
                 }
 
-                // 2. Enabled Accessibility takeScreenshot() (Android 11+) -> instant zero prompt without losing foreground BAL
+                // 2. Active Default Digital Assistant VoiceInteraction session -> OS screenshot without Restricted Setting lock
+                val skipAssist = intent?.getBooleanExtra(EXTRA_SKIP_ASSIST_SESSION, false) == true
+                if (!skipAssist && LeoVoiceInteractionService.isReady()) {
+                    delay(preDelayMs.coerceAtLeast(180L))
+                    if (LeoVoiceInteractionService.requestDirectScreenSearch()) {
+                        finishAndRemoveTask()
+                        return@LaunchedEffect
+                    }
+                }
+
+                // 3. Enabled Accessibility takeScreenshot() (Android 11+) -> instant zero prompt without losing foreground BAL
                 val accService = LeoScreenAccessibilityService.instance()
                 if (accService != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     delay(preDelayMs)
@@ -758,12 +793,18 @@ class ScreenSearchActivity : ComponentActivity() {
                     }
                 }
 
-                // 3. Active MediaProjection session reuse -> zero re-prompt
+                // 4. Active MediaProjection session reuse -> zero re-prompt
                 if (ScreenCaptureService.hasReusableProjection()) {
                     ScreenCaptureService.activeCallback = { result ->
                         if (result.snapshotUri != null) {
                             ScreenSearchBridge.setCapturing(false)
-                            finishAndRemoveTask()
+                            val launched = result.lensLaunched ||
+                                app.searchExecutor.searchImageInGoogleLens(result.snapshotUri, callerContext = this@ScreenSearchActivity).first
+                            if (launched) {
+                                finishAndRemoveTask()
+                            } else {
+                                errorMessage = result.error ?: "Google Lens unavailable on this device."
+                            }
                         } else if (result.projectionExpired) {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !LeoScreenAccessibilityService.isConnected()) {
                                 ScreenSearchBridge.setCapturing(false)
@@ -791,7 +832,7 @@ class ScreenSearchActivity : ComponentActivity() {
                         launchConsentPrompt()
                     }
                 } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    // Offer one-time zero-"OK" setup first so Android doesn't prompt on every press
+                    // Offer Default Assistant (zero Restricted Setting) + 1-tap Capture Once + sideload Accessibility steps
                     ScreenSearchBridge.setCapturing(false)
                     showDirectSetupSheet = true
                 } else {
@@ -801,6 +842,8 @@ class ScreenSearchActivity : ComponentActivity() {
 
             if (showDirectSetupSheet && errorMessage == null) {
                 LeoTheme(prefs = prefs) {
+                    val sheetShape = RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)
+                    val btnShape = RoundedCornerShape(6.dp)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -809,66 +852,100 @@ class ScreenSearchActivity : ComponentActivity() {
                         contentAlignment = Alignment.BottomCenter
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                            shape = sheetShape,
                             color = MaterialTheme.colorScheme.surface,
-                            shadowElevation = 10.dp,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, MaterialTheme.colorScheme.outline, sheetShape)
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(18.dp)
+                                    .padding(16.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("Direct Search Screen", style = MaterialTheme.typography.titleLarge)
+                                    Text("Search screen", style = MaterialTheme.typography.titleLarge)
                                     IconButton(onClick = { finishAndRemoveTask() }) {
                                         Icon(Icons.Rounded.Close, contentDescription = "Close")
                                     }
                                 }
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
-                                    text = "Turn on Leo Instant Screen Search once so you never press OK again.",
+                                    text = "Choose how Leo snaps your screen cleanly without Android's 'Restricted setting' lock:",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Spacer(modifier = Modifier.height(14.dp))
+                                Spacer(modifier = Modifier.height(12.dp))
                                 FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Button(onClick = {
-                                        openedAccessibilityForSetup = true
-                                        runCatching {
-                                            startActivity(LeoScreenAccessibilityService.createSettingsIntent(this@ScreenSearchActivity))
+                                    if (!roleHelper.isDefaultAssistant()) {
+                                        Button(
+                                            shape = btnShape,
+                                            onClick = {
+                                                openedRoleForSetup = true
+                                                val roleIntent = roleHelper.createRequestAssistantRoleIntent()
+                                                if (roleIntent != null) {
+                                                    roleSetupLauncher.launch(roleIntent)
+                                                } else {
+                                                    startActivity(roleHelper.createVoiceInputSettingsIntent())
+                                                }
+                                            }
+                                        ) {
+                                            Text("Set Default Assistant")
                                         }
-                                    }) {
-                                        Text("Enable Direct Search")
                                     }
-                                    OutlinedButton(onClick = { launchConsentPrompt() }) {
-                                        Text("Use Once")
+                                    OutlinedButton(
+                                        shape = btnShape,
+                                        onClick = { launchConsentPrompt() }
+                                    ) {
+                                        Text("Capture Once")
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(10.dp))
+                                Spacer(modifier = Modifier.height(12.dp))
                                 Text(
-                                    text = "Greyed out? Tap here for App Info -> Allow restricted settings",
+                                    text = "Or use Accessibility service (if greyed out / 'Restricted setting' on sideloaded APK, open App Info -> 3 dots -> Allow restricted settings first):",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.clickable {
-                                        openedAccessibilityForSetup = true
-                                        runCatching {
-                                            startActivity(
-                                                Intent(
-                                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                                    Uri.parse("package:$packageName")
-                                                ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-                                            )
-                                        }
-                                    }
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        shape = btnShape,
+                                        onClick = {
+                                            openedAccessibilityForSetup = true
+                                            runCatching {
+                                                startActivity(
+                                                    Intent(
+                                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                        Uri.parse("package:$packageName")
+                                                    ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                                                )
+                                            }
+                                        }
+                                    ) {
+                                        Text("1. App Info")
+                                    }
+                                    OutlinedButton(
+                                        shape = btnShape,
+                                        onClick = {
+                                            openedAccessibilityForSetup = true
+                                            runCatching {
+                                                startActivity(LeoScreenAccessibilityService.createSettingsIntent(this@ScreenSearchActivity))
+                                            }
+                                        }
+                                    ) {
+                                        Text("2. Accessibility")
+                                    }
+                                }
                             }
                         }
                     }
@@ -877,6 +954,8 @@ class ScreenSearchActivity : ComponentActivity() {
 
             if (errorMessage != null) {
                 LeoTheme(prefs = prefs) {
+                    val sheetShape = RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)
+                    val btnShape = RoundedCornerShape(6.dp)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -885,15 +964,16 @@ class ScreenSearchActivity : ComponentActivity() {
                         contentAlignment = Alignment.BottomCenter
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                            shape = sheetShape,
                             color = MaterialTheme.colorScheme.surface,
-                            shadowElevation = 10.dp,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, MaterialTheme.colorScheme.outline, sheetShape)
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(18.dp)
+                                    .padding(16.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -911,31 +991,33 @@ class ScreenSearchActivity : ComponentActivity() {
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.error
                                 )
-                                Spacer(modifier = Modifier.height(14.dp))
+                                Spacer(modifier = Modifier.height(12.dp))
                                 FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Button(onClick = {
-                                        errorMessage = null
-                                        requestAttempt++
-                                    }) {
+                                    Button(
+                                        shape = btnShape,
+                                        onClick = {
+                                            errorMessage = null
+                                            requestAttempt++
+                                        }
+                                    ) {
                                         Text("Try again")
                                     }
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !LeoScreenAccessibilityService.isConnected()) {
-                                        OutlinedButton(onClick = {
-                                            openedAccessibilityForSetup = true
-                                            runCatching {
-                                                startActivity(LeoScreenAccessibilityService.createSettingsIntent(this@ScreenSearchActivity))
-                                            }
-                                        }) {
-                                            Text("Enable Direct Search")
-                                        }
+                                    OutlinedButton(
+                                        shape = btnShape,
+                                        onClick = { launchConsentPrompt() }
+                                    ) {
+                                        Text("Capture Screen")
                                     }
-                                    OutlinedButton(onClick = {
-                                        app.searchExecutor.launchGoogleLensOrReport()
-                                        finishAndRemoveTask()
-                                    }) {
+                                    OutlinedButton(
+                                        shape = btnShape,
+                                        onClick = {
+                                            app.searchExecutor.launchGoogleLensOrReport()
+                                            finishAndRemoveTask()
+                                        }
+                                    ) {
                                         Text("Open Lens")
                                     }
                                 }
@@ -956,5 +1038,6 @@ class ScreenSearchActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_PRE_CAPTURE_DELAY_MS = "extra_pre_capture_delay_ms"
+        const val EXTRA_SKIP_ASSIST_SESSION = "extra_skip_assist_session"
     }
 }

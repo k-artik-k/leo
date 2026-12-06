@@ -22,11 +22,11 @@ enum class ThemeMode(val label: String) {
 }
 
 enum class AccentColorOption(val label: String, val primaryHex: Long, val secondaryHex: Long) {
-    CLASSIC_BLUE("Classic Google Blue", 0xFF1A73E8, 0xFFFBBC05),
-    COBALT_TEAL("Cobalt Teal", 0xFF0D9488, 0xFF2563EB),
-    WARM_AMBER("Warm Amber", 0xFFD97706, 0xFF1D4ED8),
-    GRAPHITE("Slate Graphite", 0xFF475569, 0xFF0EA5E9),
-    CRIMSON("Ruby Red", 0xFFDC2626, 0xFFF59E0B)
+    CLASSIC_BLUE("Steel Blue", 0xFF1E40AF, 0xFF475569),
+    COBALT_TEAL("Pine Teal", 0xFF0F766E, 0xFF334155),
+    WARM_AMBER("Copper Amber", 0xFFB45309, 0xFF475569),
+    GRAPHITE("Slate Graphite", 0xFF3F3F46, 0xFF71717A),
+    CRIMSON("Brick Red", 0xFFB91C1C, 0xFF52525B)
 }
 
 enum class UiDensity(val label: String) {
@@ -117,7 +117,7 @@ data class LeoPreferences(
 
     // B. Appearance
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val accentColor: AccentColorOption = AccentColorOption.CLASSIC_BLUE,
+    val accentColor: AccentColorOption = AccentColorOption.COBALT_TEAL,
     val useDynamicColors: Boolean = false,
     val fontScale: Float = 1.0f,
     val uiDensity: UiDensity = UiDensity.STANDARD,

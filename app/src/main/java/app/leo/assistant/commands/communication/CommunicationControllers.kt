@@ -220,14 +220,16 @@ class LeoNotificationListenerService : NotificationListenerService() {
             .filter { it.packageName != packageName && !it.isOngoing }
             .mapNotNull { sbn ->
                 val extras = sbn.notification?.extras ?: return@mapNotNull null
-                val title = extras.getCharSequence("android.title")?.toString()?.trim().orEmpty()
-                val text = extras.getCharSequence("android.text")?.toString()?.trim().orEmpty()
-                if (title.isBlank() && text.isBlank()) return@mapNotNull null
+                val cleanTitle = extras.getCharSequence("android.title")?.toString()
+                    ?.replace(Regex("[\\u0000-\\u001F]"), " ")?.trim()?.take(120).orEmpty()
+                val cleanText = extras.getCharSequence("android.text")?.toString()
+                    ?.replace(Regex("[\\u0000-\\u001F]"), " ")?.trim()?.take(240).orEmpty()
+                if (cleanTitle.isBlank() && cleanText.isBlank()) return@mapNotNull null
                 val appLabel = runCatching {
                     val ai = pm.getApplicationInfo(sbn.packageName, 0)
                     pm.getApplicationLabel(ai).toString()
                 }.getOrDefault(sbn.packageName)
-                ActiveNotificationSummary(appLabel, title, text)
+                ActiveNotificationSummary(appLabel, cleanTitle, cleanText)
             }
             .take(8)
     }

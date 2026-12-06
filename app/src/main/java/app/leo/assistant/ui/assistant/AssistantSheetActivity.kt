@@ -201,6 +201,16 @@ class AssistantSheetActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        WakeWordMonitorService.setAssistantAwakePause(true)
+    }
+
+    override fun onStop() {
+        WakeWordMonitorService.setAssistantAwakePause(false)
+        super.onStop()
+    }
+
     override fun onDestroy() {
         WakeWordMonitorService.setAssistantAwakePause(false)
         if (isFinishing && !expandingToFullscreen) {

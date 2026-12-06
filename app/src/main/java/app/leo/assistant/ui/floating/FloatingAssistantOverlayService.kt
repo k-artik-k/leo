@@ -93,7 +93,7 @@ class FloatingAssistantOverlayService :
 
     private var bubbleView: View? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
-    private var panelView: ComposeView? = null
+    private var panelView: View? = null
     private var panelParams: WindowManager.LayoutParams? = null
 
     private var latestPrefs = LeoPreferences()
@@ -128,10 +128,17 @@ class FloatingAssistantOverlayService :
             .addAction(0, "Disable", stopPending)
             .build()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(NOTIF_ID, notification)
+        val fgsStarted = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(NOTIF_ID, notification)
+            }
+            true
+        }.getOrDefault(false)
+        if (!fgsStarted) {
+            stopSelf()
+            return
         }
 
         val app = application as LeoApplication
@@ -179,7 +186,7 @@ class FloatingAssistantOverlayService :
                 showPanel()
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -231,22 +238,24 @@ class FloatingAssistantOverlayService :
                     val livePrefs by (application as LeoApplication).preferencesRepository.preferences
                         .collectAsStateWithLifecycle(prefs)
                     LeoTheme(prefs = livePrefs) {
+                        val bubbleShape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
                         Surface(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .alpha(livePrefs.shortcutOpacity),
-                            shape = CircleShape,
+                            shape = bubbleShape,
                             color = MaterialTheme.colorScheme.surface,
-                            shadowElevation = 6.dp
+                            shadowElevation = 2.dp,
+                            tonalElevation = 0.dp
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                                    .background(MaterialTheme.colorScheme.surface, CircleShape),
+                                    .border(1.dp, MaterialTheme.colorScheme.outline, bubbleShape)
+                                    .background(MaterialTheme.colorScheme.surface, bubbleShape),
                                 contentAlignment = Alignment.Center
                             ) {
-                                LeoBrandMark(size = (livePrefs.shortcutSizeDp * 0.6f).dp)
+                                LeoBrandMark(size = (livePrefs.shortcutSizeDp * 0.56f).dp)
                             }
                         }
                     }
@@ -332,7 +341,8 @@ class FloatingAssistantOverlayService :
 
         val app = application as LeoApplication
         val coordinator = app.sessionCoordinator
-        coordinator.onRequestDismissSurface = { hidePanel() }
+        val dismissCallback: () -> Unit = { hidePanel() }
+        coordinator.onRequestDismissSurface = dismissCallback
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -348,7 +358,26 @@ class FloatingAssistantOverlayService :
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         }
 
-        val view = ComposeView(this).apply {
+        val panelRoot = object : FrameLayout(this) {
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                if (ev.action == MotionEvent.ACTION_OUTSIDE) {
+                    coordinator.endSession()
+                    hidePanel()
+                    return true
+                }
+                return super.dispatchTouchEvent(ev)
+            }
+
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+                    coordinator.endSession()
+                    hidePanel()
+                    return true
+                }
+                return super.dispatchKeyEvent(event)
+            }
+        }
+        panelRoot.apply {
             isFocusableInTouchMode = true
             setViewTreeLifecycleOwner(this@FloatingAssistantOverlayService)
             setViewTreeViewModelStoreOwner(this@FloatingAssistantOverlayService)
@@ -365,94 +394,89 @@ class FloatingAssistantOverlayService :
                 }
                 insets
             }
-            setOnTouchListener { _, ev ->
-                if (ev.action == MotionEvent.ACTION_OUTSIDE) {
-                    coordinator.endSession()
-                    hidePanel()
-                    true
-                } else {
-                    false
-                }
-            }
-            setOnKeyListener { _, keyCode, event ->
-                if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
-                    coordinator.endSession()
-                    hidePanel()
-                    true
-                } else {
-                    false
-                }
-            }
-            setContent {
-                val prefs by app.preferencesRepository.preferences.collectAsStateWithLifecycle(latestPrefs)
-                val uiState by coordinator.uiState.collectAsStateWithLifecycle()
-                val trainSnap by app.trainer.state.collectAsStateWithLifecycle(TrainingSnapshot())
-                val suggestions = app.trainer.topContextualShortcuts(trainSnap, limit = 3)
-                LeoTheme(prefs = prefs) {
-                    CompactAssistantPanel(
-                        prefs = prefs,
-                        uiState = uiState,
-                        onMicToggle = { coordinator.toggleListening() },
-                        onSubmitText = { coordinator.submitInput(it, isVoice = false) },
-                        onClarificationReply = { coordinator.submitInput(it, isVoice = false, isClarificationAnswer = true) },
-                        onConfirm = { coordinator.confirmPending() },
-                        onCancel = { coordinator.cancelPending() },
-                        onActionClick = { msgId, act -> coordinator.executeActionButton(act, msgId) },
-                        onRequestPermissions = { _, _ ->
-                            startActivity(Intent(this@FloatingAssistantOverlayService, AssistantSheetActivity::class.java).apply {
-                                action = AssistantSheetActivity.ACTION_SUMMON
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            })
-                            hidePanelAfterLaunch()
-                        },
-                        onExpandToFullscreen = {
-                            startActivity(Intent(this@FloatingAssistantOverlayService, MainActivity::class.java).apply {
-                                putExtra(MainActivity.EXTRA_OPEN_ASSISTANT_SESSION, true)
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            })
-                            hidePanelAfterLaunch()
-                        },
-                        onSearchScreen = {
-                            launchSearchScreenFromOverlay(app)
-                        },
-                        onOpenLensOcr = {
-                            launchSearchScreenFromOverlay(app)
-                        },
-                        quickSuggestions = suggestions,
-                        onCollapseOrDismiss = {
-                            coordinator.endSession()
-                            hidePanel()
-                        },
-                        onRequestKeyboardFocus = { enableInput ->
-                            params.flags = if (enableInput) {
-                                params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
-                            } else {
-                                params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                            }
-                            runCatching { windowManager.updateViewLayout(this, params) }
-                            if (enableInput) {
-                                this.requestFocus()
-                                post {
-                                    val imm = getSystemService(InputMethodManager::class.java)
-                                    imm?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+            val composeView = ComposeView(this@FloatingAssistantOverlayService).apply {
+                setViewTreeLifecycleOwner(this@FloatingAssistantOverlayService)
+                setViewTreeViewModelStoreOwner(this@FloatingAssistantOverlayService)
+                setViewTreeSavedStateRegistryOwner(this@FloatingAssistantOverlayService)
+                setContent {
+                    val prefs by app.preferencesRepository.preferences.collectAsStateWithLifecycle(latestPrefs)
+                    val uiState by coordinator.uiState.collectAsStateWithLifecycle()
+                    val trainSnap by app.trainer.state.collectAsStateWithLifecycle(TrainingSnapshot())
+                    val suggestions = app.trainer.topContextualShortcuts(trainSnap, limit = 3)
+                    LeoTheme(prefs = prefs) {
+                        CompactAssistantPanel(
+                            prefs = prefs,
+                            uiState = uiState,
+                            onMicToggle = { coordinator.toggleListening() },
+                            onSubmitText = { coordinator.submitInput(it, isVoice = false) },
+                            onClarificationReply = { coordinator.submitInput(it, isVoice = false, isClarificationAnswer = true) },
+                            onConfirm = { coordinator.confirmPending() },
+                            onCancel = { coordinator.cancelPending() },
+                            onActionClick = { msgId, act -> coordinator.executeActionButton(act, msgId) },
+                            onRequestPermissions = { _, _ ->
+                                startActivity(Intent(this@FloatingAssistantOverlayService, AssistantSheetActivity::class.java).apply {
+                                    action = AssistantSheetActivity.ACTION_SUMMON
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                })
+                                hidePanelAfterLaunch()
+                            },
+                            onExpandToFullscreen = {
+                                startActivity(Intent(this@FloatingAssistantOverlayService, MainActivity::class.java).apply {
+                                    putExtra(MainActivity.EXTRA_OPEN_ASSISTANT_SESSION, true)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                })
+                                hidePanelAfterLaunch()
+                            },
+                            onSearchScreen = {
+                                launchSearchScreenFromOverlay(app)
+                            },
+                            onOpenLensOcr = {
+                                launchSearchScreenFromOverlay(app)
+                            },
+                            quickSuggestions = suggestions,
+                            onCollapseOrDismiss = {
+                                coordinator.endSession()
+                                hidePanel()
+                            },
+                            onRequestKeyboardFocus = { enableInput ->
+                                params.flags = if (enableInput) {
+                                    params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+                                } else {
+                                    params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                                 }
-                            } else {
-                                params.y = 0
-                                runCatching { windowManager.updateViewLayout(this, params) }
-                            }
-                        },
-                        onDownloadSpeechPack = { coordinator.downloadAndroidSpeechPack() },
-                        onUserInteraction = { coordinator.notifyUserInteraction() },
-                        onInputActiveChanged = { coordinator.setUserInputActive(it) },
-                        modifier = Modifier.navigationBarsPadding()
-                    )
+                                // Must update WindowManager using the root WindowManager-attached panelRoot, not composeView!
+                                runCatching { windowManager.updateViewLayout(panelRoot, params) }
+                                if (enableInput) {
+                                    panelRoot.requestFocus()
+                                    panelRoot.post {
+                                        val imm = getSystemService(InputMethodManager::class.java)
+                                        imm?.showSoftInput(panelRoot, InputMethodManager.SHOW_IMPLICIT)
+                                    }
+                                } else {
+                                    params.y = 0
+                                    runCatching { windowManager.updateViewLayout(panelRoot, params) }
+                                }
+                            },
+                            onDownloadSpeechPack = { coordinator.downloadAndroidSpeechPack() },
+                            onUserInteraction = { coordinator.notifyUserInteraction() },
+                            onInputActiveChanged = { coordinator.setUserInputActive(it) },
+                            modifier = Modifier.navigationBarsPadding()
+                        )
+                    }
                 }
             }
+            addView(
+                composeView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
         }
 
         runCatching {
-            windowManager.addView(view, params)
-            panelView = view
+            windowManager.addView(panelRoot, params)
+            panelView = panelRoot
             panelParams = params
             isPanelActive = true
             if (latestPrefs.autoListenOnSummon) {
@@ -493,6 +517,7 @@ class FloatingAssistantOverlayService :
         panelView = null
         panelParams = null
         isPanelActive = false
+        (application as? LeoApplication)?.sessionCoordinator?.onRequestDismissSurface = null
         if (restoreBubble && latestPrefs.floatingShortcutEnabled && Settings.canDrawOverlays(this)) {
             ensureBubbleShown(latestPrefs)
         }
@@ -529,9 +554,13 @@ class FloatingAssistantOverlayService :
 
         fun syncWithPreferences(context: Context, prefs: LeoPreferences) {
             if (prefs.floatingShortcutEnabled && Settings.canDrawOverlays(context)) {
-                context.startForegroundService(Intent(context, FloatingAssistantOverlayService::class.java))
+                runCatching {
+                    context.startForegroundService(Intent(context, FloatingAssistantOverlayService::class.java))
+                }
             } else {
-                context.stopService(Intent(context, FloatingAssistantOverlayService::class.java))
+                runCatching {
+                    context.stopService(Intent(context, FloatingAssistantOverlayService::class.java))
+                }
             }
         }
     }

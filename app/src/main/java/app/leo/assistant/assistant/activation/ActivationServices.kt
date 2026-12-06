@@ -141,15 +141,6 @@ class WakeWordMonitorService : Service() {
         }
 
         val app = application as LeoApplication
-        if (!app.permissionManager.isGranted(PermissionType.MICROPHONE)) {
-            _status.value = "Blocked: Microphone permission required"
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
-        val pm = getSystemService(PowerManager::class.java)
-        isScreenInteractive = pm?.isInteractive ?: true
-
         LeoNotificationChannels.ensureCreated(this)
         val stopPending = PendingIntent.getService(
             this,
@@ -172,11 +163,28 @@ class WakeWordMonitorService : Service() {
             .addAction(0, "Stop", stopPending)
             .build()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        } else {
-            startForeground(NOTIF_ID, notification)
+        val fgsOk = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else {
+                startForeground(NOTIF_ID, notification)
+            }
+            true
+        }.getOrDefault(false)
+        if (!fgsOk) {
+            _status.value = "Blocked in background"
+            stopSelf()
+            return START_NOT_STICKY
         }
+
+        if (!app.permissionManager.isGranted(PermissionType.MICROPHONE)) {
+            _status.value = "Blocked: Microphone permission required"
+            stopSelfCleanly()
+            return START_NOT_STICKY
+        }
+
+        val pm = getSystemService(PowerManager::class.java)
+        isScreenInteractive = pm?.isInteractive ?: true
 
         if (!running) {
             running = true
@@ -185,7 +193,8 @@ class WakeWordMonitorService : Service() {
                     addAction(Intent.ACTION_SCREEN_OFF)
                     addAction(Intent.ACTION_SCREEN_ON)
                 }
-                ContextCompat.registerReceiver(this, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+                // Protected system-only broadcasts require RECEIVER_EXPORTED on Android 13/14 OEMs
+                ContextCompat.registerReceiver(this, screenReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
             }
             prefsJob = serviceScope.launch {
                 app.preferencesRepository.preferences.collectLatest { p ->
@@ -200,13 +209,13 @@ class WakeWordMonitorService : Service() {
                     latestVoiceProfile = snap.voiceProfile
                 }
             }
-            startLocalWakeLoop(app)
+            startLocalWakeLoop(app, pm)
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     @SuppressLint("MissingPermission")
-    private fun startLocalWakeLoop(app: LeoApplication) {
+    private fun startLocalWakeLoop(app: LeoApplication, powerManager: PowerManager?) {
         monitorJob = serviceScope.launch {
             _status.value = "Preparing local wake detector..."
             val modelDir = app.speechCoordinator.voskModelManager.ensureModelUnpacked().getOrNull()
@@ -280,9 +289,11 @@ class WakeWordMonitorService : Service() {
             try {
                 while (running) {
                     val prefs = latestPrefs
+                    val interactiveNow = powerManager?.isInteractive ?: isScreenInteractive
+                    isScreenInteractive = interactiveNow
                     val shouldPauseMic = pausedForCapture ||
                         pausedWhileAwake ||
-                        (prefs.wakeWordPauseScreenOff && !isScreenInteractive)
+                        (prefs.wakeWordPauseScreenOff && !interactiveNow)
 
                     if (shouldPauseMic) {
                         closeLiveRecorder()
@@ -337,7 +348,8 @@ class WakeWordMonitorService : Service() {
                     if (read > 0) {
                         val now = System.currentTimeMillis()
                         val rms = computeRms(buffer, read)
-                        val hasSpeechEnergy = rms >= 0.042f
+                        val energyThreshold = (0.075f - prefs.wakeWordSensitivity * 0.052f).coerceIn(0.02f, 0.065f)
+                        val hasSpeechEnergy = rms >= energyThreshold
                         if (hasSpeechEnergy) {
                             lastVoiceMs = now
                             // Keep only transient 1.4s circular ring solely for owner acoustic check (O(1) overwrite)
@@ -507,11 +519,11 @@ class WakeWordMonitorService : Service() {
 
         fun start(context: Context) {
             val intent = Intent(context, WakeWordMonitorService::class.java)
-            context.startForegroundService(intent)
+            runCatching { context.startForegroundService(intent) }
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, WakeWordMonitorService::class.java))
+            runCatching { context.stopService(Intent(context, WakeWordMonitorService::class.java)) }
         }
     }
 }

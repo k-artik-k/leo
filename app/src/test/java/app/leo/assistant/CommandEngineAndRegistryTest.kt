@@ -4,10 +4,14 @@ import android.content.Context
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import app.leo.assistant.commands.applications.InstalledAppInfo
+import app.leo.assistant.commands.applications.InstalledAppResolver
 import app.leo.assistant.commands.communication.ActiveNotificationSummary
 import app.leo.assistant.commands.communication.ContactMatch
 import app.leo.assistant.commands.device.TorchActionResult
+import app.leo.assistant.commands.search.BrowserDiscovery
 import app.leo.assistant.commands.search.InstantKnowledgeCard
+import app.leo.assistant.commands.search.LiveSearchEngine
+import app.leo.assistant.commands.search.SearchAndWeatherExecutor
 import app.leo.assistant.core.command.ClarificationRequest
 import app.leo.assistant.core.command.CommandEnvironment
 import app.leo.assistant.core.command.CommandRegistry
@@ -29,6 +33,7 @@ import app.leo.assistant.storage.CustomAliasEntry
 import app.leo.assistant.storage.EasterEggProgressStore
 import app.leo.assistant.storage.LeoPreferences
 import app.leo.assistant.storage.ReminderRecord
+import app.leo.assistant.storage.SearchProviderOption
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -40,8 +45,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
 
 private class FakeCommandEnvironment : CommandEnvironment {
     val grantedPermissions = mutableSetOf<PermissionType>()
@@ -704,5 +711,63 @@ class CommandEngineAndRegistryTest {
             )
             if (i % 17 == 0) engine.clearSession()
         }
+    }
+
+    @Test
+    fun multiIntentSplitter_preservesDecimalsAndDomainsWhileSplittingSentences() {
+        assertEquals(listOf("convert 3.5 km to miles"), MultiIntentSplitter.split("convert 3.5 km to miles"))
+        assertEquals(listOf("12.5 * 4"), MultiIntentSplitter.split("12.5 * 4"))
+        assertEquals(listOf("search wikipedia.org"), MultiIntentSplitter.split("search wikipedia.org"))
+        val two = MultiIntentSplitter.split("turn on flashlight. open youtube")
+        assertEquals(2, two.size)
+        assertEquals("turn on flashlight", two[0])
+        assertEquals("open youtube", two[1])
+    }
+
+    @Test
+    fun timeDateParser_prefersAnchoredTimeOverBareQuantityAndSupportsWordDurations() {
+        val zone = ZoneId.systemDefault()
+        val now = LocalDateTime.of(2026, 12, 4, 10, 0)
+        val anchored = TimeDateParser.parseReminder("remind me to buy 2 milks at 7 pm", now = now, zoneId = zone)
+        assertNotNull(anchored)
+        val anchoredDt = Instant.ofEpochMilli(anchored!!.triggerAtEpochMs).atZone(zone).toLocalDateTime()
+        assertEquals(19, anchoredDt.hour)
+        assertEquals(0, anchoredDt.minute)
+        assertTrue(anchored.title.contains("buy 2 milks", ignoreCase = true))
+
+        val wordDuration = TimeDateParser.parseReminder("remind me in five minutes to stretch", now = now, zoneId = zone)
+        assertNotNull(wordDuration)
+        val wordDt = Instant.ofEpochMilli(wordDuration!!.triggerAtEpochMs).atZone(zone).toLocalDateTime()
+        assertEquals(10, wordDt.hour)
+        assertEquals(5, wordDt.minute)
+        assertEquals("Stretch", wordDuration.title)
+    }
+
+    @Test
+    fun searchExecutor_blocksDangerousSchemesAndAllowsHttps() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val executor = SearchAndWeatherExecutor(ctx, BrowserDiscovery(ctx))
+        assertFalse(executor.isSafeWebUrl("javascript:alert(1)"))
+        assertFalse(executor.isSafeWebUrl("file:///etc/passwd"))
+        assertFalse(executor.isSafeWebUrl("intent://scan/#Intent;end"))
+        assertTrue(executor.isSafeWebUrl("https://en.wikipedia.org/wiki/Nikola_Tesla"))
+
+        val unsafePrefs = LeoPreferences(
+            searchProvider = SearchProviderOption.CUSTOM,
+            customSearchUrl = "javascript:alert({query})"
+        )
+        val url = executor.buildSearchUrl("hello", unsafePrefs)
+        assertTrue("Unsafe template must fall back to HTTPS Google URL, got $url", url.startsWith("https://www.google.com/search?q="))
+    }
+
+    @Test
+    fun liveSearchEngine_filtersPrivateLocalCommandsFromWebAutocomplete() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val liveEngine = LiveSearchEngine(InstalledAppResolver(ctx), ctx)
+        assertFalse(liveEngine.shouldFetchWebSuggestions("call mom"))
+        assertFalse(liveEngine.shouldFetchWebSuggestions("remind me to pay rent"))
+        assertFalse(liveEngine.shouldFetchWebSuggestions("25 * 4"))
+        assertFalse(liveEngine.shouldFetchWebSuggestions("my wifi password"))
+        assertTrue(liveEngine.shouldFetchWebSuggestions("eiffel tower height"))
     }
 }

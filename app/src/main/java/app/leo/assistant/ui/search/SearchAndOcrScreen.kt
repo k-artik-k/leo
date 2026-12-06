@@ -14,6 +14,7 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -84,6 +85,7 @@ import app.leo.assistant.commands.search.LiveSuggestionItem
 import app.leo.assistant.commands.search.SearchAndWeatherExecutor
 import app.leo.assistant.ocr.OfflineOcrProcessor
 import app.leo.assistant.storage.LeoPreferences
+import app.leo.assistant.ui.theme.LeoControlShape
 import app.leo.assistant.ui.theme.LocalLeoMetrics
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -211,7 +213,7 @@ fun SearchAndOcrScreen(
             return@LaunchedEffect
         }
         localSuggestions = liveSearchEngine.localLiveSuggestions(q)
-        if (prefs.liveWebSuggestionsEnabled && q.length >= 2) {
+        if (prefs.liveWebSuggestionsEnabled && liveSearchEngine.shouldFetchWebSuggestions(q)) {
             delay(220L)
             webSuggestions = liveSearchEngine.fetchWebAutocomplete(q)
         } else {
@@ -270,7 +272,7 @@ fun SearchAndOcrScreen(
                 onValueChange = { searchQuery = it },
                 placeholder = { Text("Search ${prefs.searchProvider.label}, apps, math...") },
                 singleLine = true,
-                shape = RoundedCornerShape(26.dp),
+                shape = LeoControlShape,
                 trailingIcon = {
                     Row {
                         if (searchQuery.isNotEmpty()) {
@@ -296,18 +298,26 @@ fun SearchAndOcrScreen(
                 .padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedButton(onClick = { requestCameraOcr() }) {
+            OutlinedButton(
+                onClick = { requestCameraOcr() },
+                shape = LeoControlShape,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
                 Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Camera OCR")
             }
-            OutlinedButton(onClick = {
-                runCatching {
-                    photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }.onFailure {
-                    fallbackDocPicker.launch("image/*")
-                }
-            }) {
+            OutlinedButton(
+                onClick = {
+                    runCatching {
+                        photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }.onFailure {
+                        fallbackDocPicker.launch("image/*")
+                    }
+                },
+                shape = LeoControlShape,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
                 Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Image OCR")
@@ -335,8 +345,11 @@ fun SearchAndOcrScreen(
         // Knowledge Card result
         knowledgeCard?.let { card ->
             Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                shape = LeoControlShape,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                shadowElevation = 0.dp,
+                tonalElevation = 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 6.dp)
@@ -347,17 +360,24 @@ fun SearchAndOcrScreen(
                     Text(card.summary, style = MaterialTheme.typography.bodyLarge)
                     Spacer(modifier = Modifier.height(10.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            val url = searchExecutor.buildSearchUrl(searchQuery, prefs, forceGoogle = true)
-                            searchExecutor.openUrl(url, prefs, "Google")
-                        }) {
+                        Button(
+                            onClick = {
+                                val url = searchExecutor.buildSearchUrl(searchQuery, prefs, forceGoogle = true)
+                                searchExecutor.openUrl(url, prefs, "Google")
+                            },
+                            shape = LeoControlShape
+                        ) {
                             Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Google")
                         }
-                        OutlinedButton(onClick = {
-                            searchExecutor.openUrl(card.sourceUrl, prefs, card.sourceLabel)
-                        }) {
+                        OutlinedButton(
+                            onClick = {
+                                searchExecutor.openUrl(card.sourceUrl, prefs, card.sourceLabel)
+                            },
+                            shape = LeoControlShape,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        ) {
                             Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(card.sourceLabel)
@@ -370,8 +390,11 @@ fun SearchAndOcrScreen(
         // Extracted OCR Text Card
         if (extractedText.isNotBlank()) {
             Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                shape = LeoControlShape,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                shadowElevation = 0.dp,
+                tonalElevation = 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 6.dp)
@@ -391,30 +414,46 @@ fun SearchAndOcrScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        OutlinedButton(onClick = {
-                            ocrProcessor.copyToClipboard(extractedText)
-                            ocrStatusNote = "Copied."
-                        }) {
+                        OutlinedButton(
+                            onClick = {
+                                ocrProcessor.copyToClipboard(extractedText)
+                                ocrStatusNote = "Copied."
+                            },
+                            shape = LeoControlShape,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        ) {
                             Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Copy")
                         }
-                        OutlinedButton(onClick = { ocrProcessor.shareText(extractedText) }) {
+                        OutlinedButton(
+                            onClick = { ocrProcessor.shareText(extractedText) },
+                            shape = LeoControlShape,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        ) {
                             Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Share")
                         }
-                        OutlinedButton(onClick = {
-                            val url = searchExecutor.buildSearchUrl(extractedText.take(200), prefs)
-                            searchExecutor.openUrl(url, prefs, "OCR search")
-                        }) {
+                        OutlinedButton(
+                            onClick = {
+                                val url = searchExecutor.buildSearchUrl(extractedText.take(200), prefs)
+                                searchExecutor.openUrl(url, prefs, "OCR search")
+                            },
+                            shape = LeoControlShape,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        ) {
                             Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Search")
                         }
-                        OutlinedButton(onClick = {
-                            searchExecutor.openTranslation(extractedText.take(350), "en", prefs)
-                        }) {
+                        OutlinedButton(
+                            onClick = {
+                                searchExecutor.openTranslation(extractedText.take(350), "en", prefs)
+                            },
+                            shape = LeoControlShape,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        ) {
                             Icon(Icons.Rounded.Translate, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Translate")
@@ -552,8 +591,8 @@ private fun CameraOcrViewfinder(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(16.dp)
-                .clip(RoundedCornerShape(50))
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))
+                .clip(LeoControlShape)
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.9f))
         ) {
             Icon(Icons.Rounded.Close, contentDescription = "Close")
         }
@@ -582,6 +621,7 @@ private fun CameraOcrViewfinder(
                     }
                 )
             },
+            shape = LeoControlShape,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 32.dp)

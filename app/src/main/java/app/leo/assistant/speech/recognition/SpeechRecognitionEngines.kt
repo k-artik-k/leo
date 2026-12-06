@@ -124,6 +124,7 @@ class OfflineSpeechCoordinator(private val context: Context) {
 
     private var voskModel: Model? = null
     private var voskJob: Job? = null
+    private var stoppingJob: Job? = null
     private val sessionSeq = AtomicLong(0L)
     @Volatile
     private var voskActive = false
@@ -252,8 +253,10 @@ class OfflineSpeechCoordinator(private val context: Context) {
     private fun startVoskListening(mySeq: Long, timeoutSec: Int, showPartial: Boolean) {
         voskActive = true
         val prevJob = voskJob
+        val prevStopping = stoppingJob
         voskJob = scope.launch {
-            prevJob?.cancelAndJoin()
+            runCatching { prevJob?.cancelAndJoin() }
+            runCatching { prevStopping?.cancelAndJoin() }
             kotlinx.coroutines.delay(140L)
             if (sessionSeq.get() != mySeq) return@launch
             if (voskModel == null) {
@@ -556,13 +559,30 @@ class OfflineSpeechCoordinator(private val context: Context) {
         val job = voskJob
         voskJob = null
         if (job != null && job.isActive) {
-            scope.launch { job.cancelAndJoin() }
+            val stopWait = scope.launch {
+                runCatching { job.cancelAndJoin() }
+            }
+            stoppingJob = stopWait
         }
         androidRecognizer?.let {
             runCatching { it.stopListening() }
             destroyAndroidRecognizer()
         }
         WakeWordMonitorService.setPausedForForegroundMic(false)
+    }
+
+    suspend fun awaitStop() {
+        voskActive = false
+        val job = voskJob
+        voskJob = null
+        runCatching { job?.cancelAndJoin() }
+        val pendingStop = stoppingJob
+        stoppingJob = null
+        runCatching { pendingStop?.cancelAndJoin() }
+        androidRecognizer?.let {
+            runCatching { it.stopListening() }
+            destroyAndroidRecognizer()
+        }
     }
 
     fun resetToIdle() {

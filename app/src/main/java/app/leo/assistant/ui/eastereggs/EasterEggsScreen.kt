@@ -1,5 +1,6 @@
 package app.leo.assistant.ui.eastereggs
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -16,11 +17,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -39,6 +40,7 @@ import app.leo.assistant.eastereggs.EasterEggDefinition
 import app.leo.assistant.eastereggs.EasterEggTheme
 import app.leo.assistant.storage.EasterEggDiscoveryRecord
 import app.leo.assistant.storage.LeoPreferences
+import app.leo.assistant.ui.theme.LeoControlShape
 import app.leo.assistant.ui.theme.LocalLeoMetrics
 import java.time.Instant
 import java.time.ZoneId
@@ -83,11 +85,11 @@ fun EasterEggsScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = LeoControlShape,
                 color = MaterialTheme.colorScheme.surface,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                tonalElevation = 0.dp,
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Row(
@@ -121,12 +123,27 @@ fun EasterEggsScreen(
                 FilterChip(
                     selected = selectedTheme == null,
                     onClick = { selectedTheme = null },
+                    shape = LeoControlShape,
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selectedTheme == null,
+                        borderColor = MaterialTheme.colorScheme.outline,
+                        selectedBorderColor = MaterialTheme.colorScheme.primary
+                    ),
                     label = { Text("All") }
                 )
                 EasterEggTheme.entries.forEach { theme ->
+                    val isSel = selectedTheme == theme
                     FilterChip(
-                        selected = selectedTheme == theme,
-                        onClick = { selectedTheme = if (selectedTheme == theme) null else theme },
+                        selected = isSel,
+                        onClick = { selectedTheme = if (isSel) null else theme },
+                        shape = LeoControlShape,
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSel,
+                            borderColor = MaterialTheme.colorScheme.outline,
+                            selectedBorderColor = MaterialTheme.colorScheme.primary
+                        ),
                         label = { Text(theme.label) }
                     )
                 }
@@ -141,24 +158,24 @@ fun EasterEggsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(LeoControlShape)
                     .background(
                         if (unlocked) MaterialTheme.colorScheme.surface
                         else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                     )
                     .border(
                         1.dp,
-                        if (unlocked) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                        if (unlocked) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
                         else MaterialTheme.colorScheme.outline,
-                        RoundedCornerShape(14.dp)
+                        LeoControlShape
                     )
                     .padding(14.dp),
                 verticalAlignment = Alignment.Top
             ) {
                 Icon(
-                    imageVector = if (unlocked) Icons.Rounded.AutoAwesome else Icons.Rounded.Lock,
+                    imageVector = if (unlocked) Icons.Rounded.Explore else Icons.Rounded.Lock,
                     contentDescription = null,
-                    tint = if (unlocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (unlocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(22.dp)
                 )
                 Spacer(modifier = Modifier.width(12.dp))

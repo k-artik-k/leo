@@ -3,6 +3,7 @@ package app.leo.assistant.ui.floating
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +65,7 @@ import app.leo.assistant.ui.components.GoogleAssistantBottomDock
 import app.leo.assistant.ui.components.LeoBrandMark
 import app.leo.assistant.ui.components.QuickCommandPill
 import app.leo.assistant.ui.components.SearchScreenPill
+import app.leo.assistant.ui.theme.LeoControlShape
 import kotlin.math.abs
 
 /**
@@ -154,10 +157,12 @@ fun CompactAssistantPanel(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.BottomCenter
     ) {
+        val sheetShape = RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp)
         Surface(
             modifier = Modifier
                 .fillMaxWidth(prefs.floatingPanelSizeFraction.coerceIn(0.92f, 1.0f))
                 .animateContentSize()
+                .border(1.dp, MaterialTheme.colorScheme.outline, sheetShape)
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
                         while (true) {
@@ -166,10 +171,10 @@ fun CompactAssistantPanel(
                         }
                     }
                 },
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            shape = sheetShape,
             color = panelBg,
-            tonalElevation = 3.dp,
-            shadowElevation = 18.dp
+            tonalElevation = 0.dp,
+            shadowElevation = 4.dp
         ) {
             Column(
                 modifier = Modifier
@@ -332,8 +337,8 @@ fun CompactAssistantPanel(
                                 textInput = it
                                 onUserInteraction()
                             },
-                            placeholder = { Text("Ask ${prefs.assistantDisplayName}...") },
-                            shape = RoundedCornerShape(24.dp),
+                            placeholder = { Text("Command...") },
+                            shape = LeoControlShape,
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                             keyboardActions = KeyboardActions(
