@@ -71,6 +71,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.leo.assistant.assistant.session.AssistantUiState
 import app.leo.assistant.commands.applications.InstalledAppResolver
 import app.leo.assistant.commands.productivity.StopwatchManager
@@ -87,7 +88,9 @@ import app.leo.assistant.ui.components.LeoBrandMark
 import app.leo.assistant.ui.components.LeoFeedbackHelper
 import app.leo.assistant.ui.components.QuickCommandPill
 import app.leo.assistant.ui.theme.LocalLeoMetrics
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -157,7 +160,9 @@ fun HomeScreen(
             liveWeb = emptyList()
             return@LaunchedEffect
         }
-        liveLocal = liveSearchEngine?.localLiveSuggestions(q).orEmpty()
+        liveLocal = withContext(Dispatchers.Default) {
+            liveSearchEngine?.localLiveSuggestions(q).orEmpty()
+        }
         if (prefs.liveWebSuggestionsEnabled && liveSearchEngine != null && liveSearchEngine.shouldFetchWebSuggestions(q)) {
             delay(200L)
             if (queryInput.trim() == q) {
@@ -447,7 +452,7 @@ fun HomeScreen(
                                         Spacer(modifier = Modifier.width(10.dp))
                                         Text(
                                             text = StopwatchManager.formatMs(stopwatchDisplayMs),
-                                            style = MaterialTheme.typography.titleLarge,
+                                            style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
                                             fontWeight = FontWeight.SemiBold
                                         )
                                     }
@@ -503,11 +508,25 @@ fun HomeScreen(
 
                     // Clean 2x2 Utility Grid
                     item {
-                        Text(
-                            text = "QUICK ACTIONS",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "QUICK ACTIONS",
+                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = buildString {
+                                    append("Offline Ready")
+                                    if (reminders.isNotEmpty()) append(" · ${reminders.size} upcoming")
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         Spacer(modifier = Modifier.height(6.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -550,7 +569,7 @@ fun HomeScreen(
                     item {
                         Text(
                             text = "COMMANDS",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(6.dp))
@@ -575,7 +594,8 @@ fun HomeScreen(
                             onConfirm = onConfirm,
                             onCancel = onCancel,
                             onActionClick = onActionClick,
-                            onRequestPermissions = onRequestPermissions
+                            onRequestPermissions = onRequestPermissions,
+                            modifier = Modifier.animateItem()
                         )
                     }
                 }

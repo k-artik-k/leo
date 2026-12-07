@@ -10,6 +10,8 @@ import app.leo.assistant.core.command.ParsedCommandContext
 import app.leo.assistant.core.command.PendingExecution
 import app.leo.assistant.core.command.StepOutcome
 import app.leo.assistant.core.command.requiresConfirmation
+import app.leo.assistant.core.context.LeoNeuralContextEngine
+import app.leo.assistant.core.context.UserMood
 import app.leo.assistant.core.parser.MultiIntentSplitter
 import app.leo.assistant.core.parser.TextNormalizer
 import app.leo.assistant.eastereggs.EasterEggEngine
@@ -30,7 +32,10 @@ data class SessionInteractionState(
     var lastSpeechCorrections: List<SpeechCorrectionRule> = emptyList(),
     var lastExecutedCommandId: String? = null,
     var lastExecutedNormalizedInput: String? = null,
-    var lastReminderTitle: String? = null
+    var lastReminderTitle: String? = null,
+    var activeRiddleAnswer: String? = null,
+    var lastMathValue: Double? = null,
+    var currentMood: UserMood = UserMood.CALM_NEUTRAL
 ) {
     fun clear() {
         pendingClarification = null
@@ -43,6 +48,9 @@ data class SessionInteractionState(
         lastExecutedCommandId = null
         lastExecutedNormalizedInput = null
         lastReminderTitle = null
+        activeRiddleAnswer = null
+        lastMathValue = null
+        currentMood = UserMood.CALM_NEUTRAL
     }
 }
 
@@ -50,13 +58,18 @@ class CommandEngine(
     private val env: CommandEnvironment,
     private val registry: CommandRegistry,
     private val easterEggEngine: EasterEggEngine,
-    private val eggTracker: SessionEggTracker
+    private val eggTracker: SessionEggTracker,
+    val neuralContextEngine: LeoNeuralContextEngine = LeoNeuralContextEngine()
 ) {
     val sessionState = SessionInteractionState()
 
     fun clearSession() {
         sessionState.clear()
         eggTracker.clear()
+    }
+
+    fun markRiddleResolved() {
+        sessionState.activeRiddleAnswer = null
     }
 
     suspend fun confirmPendingAction(): CommandResult {
@@ -185,15 +198,7 @@ class CommandEngine(
                             normalized == "pm" || normalized.contains("evening") || normalized.contains("night") -> "PM"
                             else -> null
                         }
-                        else -> pendingClarification.options.firstOrNull { opt ->
-                            opt.label.equals(normalized, ignoreCase = true) ||
-                                opt.value.equals(normalized, ignoreCase = true)
-                        }?.value ?: when (normalized) {
-                            "1", "first", "one" -> pendingClarification.options.getOrNull(0)?.value
-                            "2", "second", "two" -> pendingClarification.options.getOrNull(1)?.value
-                            "3", "third", "three" -> pendingClarification.options.getOrNull(2)?.value
-                            else -> null
-                        }
+                        else -> resolvePickOptionChoice(normalized, pendingClarification.options)
                     }
                     if (chosenOption != null) {
                         sessionState.pendingClarification = null
@@ -359,17 +364,39 @@ class CommandEngine(
             speechCorrections = sessionState.lastSpeechCorrections
         )
 
+        val analysis = neuralContextEngine.analyze(
+            normalizedInput = normalized,
+            lastCommandId = sessionState.lastExecutedCommandId,
+            sessionMood = sessionState.currentMood
+        )
+        sessionState.currentMood = analysis.mood.mood
+
         // Check non-command Easter eggs first if enabled
         if (prefs.easterEggsEnabled) {
             easterEggEngine.tryHandleNonCommandEgg(normalized, eggTracker)?.let { return it }
         }
 
-        // Score all definitions deterministically; resolve contextual follow-ups when direct score misses
+        // Score all definitions deterministically; resolve contextual follow-ups first when continuing math or when direct score misses
         var effectiveNormalized = normalized
-        var scored = registry.definitions
-            .map { def -> def to def.matchScore(effectiveNormalized) }
-            .filter { it.second > 0 }
-            .sortedByDescending { it.second }
+        val forcedContextual = if (sessionState.lastExecutedCommandId in setOf("math_eval", "unit_convert") &&
+            sessionState.lastMathValue != null &&
+            isExplicitMathContinuationPrefix(normalized)
+        ) {
+            resolveMathFollowUp(normalized)
+        } else null
+
+        var scored = if (forcedContextual != null) {
+            effectiveNormalized = forcedContextual
+            registry.definitions
+                .map { def -> def to def.matchScore(effectiveNormalized) }
+                .filter { it.second > 0 }
+                .sortedByDescending { it.second }
+        } else {
+            registry.definitions
+                .map { def -> def to def.matchScore(effectiveNormalized) }
+                .filter { it.second > 0 }
+                .sortedByDescending { it.second }
+        }
 
         if (scored.isEmpty()) {
             val contextual = resolveContextualFollowUp(normalized)
@@ -382,8 +409,47 @@ class CommandEngine(
             }
         }
 
+        // Check active riddle answer guess before falling back to fuzzy neural intent or search
+        if (scored.isEmpty() && sessionState.activeRiddleAnswer != null) {
+            neuralContextEngine.tryEvaluateRiddleGuess(normalized, sessionState.activeRiddleAnswer)?.let { guessRes ->
+                sessionState.activeRiddleAnswer = null
+                return guessRes
+            }
+        }
+
+        // Compact on-device neural intent classification for indirect/typo phrasings (never fires high-risk actions)
+        var moderateSuggestion: Pair<String, String>? = null
+        if (scored.isEmpty()) {
+            val neuralIntent = analysis.bestIntent
+            if (neuralIntent != null) {
+                if (neuralIntent.confidence >= 0.72f) {
+                    effectiveNormalized = neuralIntent.intent.canonicalCommand
+                    scored = registry.definitions
+                        .map { def -> def to def.matchScore(effectiveNormalized) }
+                        .filter { it.second > 0 }
+                        .sortedByDescending { it.second }
+                    if (scored.isNotEmpty()) {
+                        neuralContextEngine.reinforceIntent(neuralIntent.intent)
+                    }
+                } else if (neuralIntent.confidence >= 0.46f) {
+                    moderateSuggestion = neuralIntent.intent.displayLabel to neuralIntent.intent.canonicalCommand
+                }
+            }
+        }
+
         val bestDef: CommandDefinition? = scored.firstOrNull()?.first
         if (bestDef == null) {
+            neuralContextEngine.tryBuildMoodResponse(normalized, analysis)?.let { return it }
+            if (moderateSuggestion != null) {
+                return CommandResult.Unsupported(
+                    message = "Did you mean \"${moderateSuggestion.first}\"?",
+                    actions = listOf(
+                        CommandAction("run_command", moderateSuggestion.first, moderateSuggestion.second),
+                        CommandAction("search_web", "Search Google", rawClause)
+                    )
+                )
+            }
+
             val looksSearchable = isLikelySearchQuery(rawClause, normalized)
             if (!env.isInternetConnected()) {
                 return if (looksSearchable) {
@@ -483,7 +549,17 @@ class CommandEngine(
             )
         }
 
-        val result = bestDef.execute(ctx)
+        val rawResult = bestDef.execute(ctx)
+        val result = if (rawResult is CommandResult.Success) {
+            val tunedMsg = neuralContextEngine.humanizeSuccessReply(
+                commandId = bestDef.id,
+                baseMessage = rawResult.message,
+                mood = sessionState.currentMood
+            )
+            if (tunedMsg != rawResult.message) {
+                rawResult.copy(message = tunedMsg, speechText = tunedMsg)
+            } else rawResult
+        } else rawResult
         recordExecutedCommandContext(bestDef.id, effectiveNormalized, result)
         recordInteractiveState(result)
         return result
@@ -498,6 +574,18 @@ class CommandEngine(
         if (commandId == "finite_cancel") return
         sessionState.lastExecutedCommandId = commandId
         sessionState.lastExecutedNormalizedInput = normalizedInput
+        val revealAction = result.actions.firstOrNull { it.id == "reveal_answer" }
+        sessionState.activeRiddleAnswer = if (commandId == "classic_utility" && revealAction != null) {
+            revealAction.payload
+        } else if (commandId == "classic_utility") {
+            null
+        } else {
+            sessionState.activeRiddleAnswer
+        }
+        if (commandId == "math_eval" || commandId == "unit_convert") {
+            val numericStr = result.actions.firstOrNull { it.id == "copy_text" }?.payload?.replace(",", "")
+            sessionState.lastMathValue = numericStr?.toDoubleOrNull()
+        }
         if (commandId == "reminders") {
             val isList = normalizedInput.contains("list") || normalizedInput.contains("show") || normalizedInput.contains("what are my")
             val isCancel = normalizedInput.contains("cancel") || normalizedInput.contains("delete") || normalizedInput.contains("remove")
@@ -527,13 +615,23 @@ class CommandEngine(
         }
 
         return when (lastId) {
-            "flashlight_on", "flashlight_off", "flashlight_toggle" -> when (s) {
-                "turn off", "turn it off", "switch off", "switch it off", "shut off", "shut it off",
-                "power off", "disable", "disable it", "off", "nox" -> "turn off flashlight"
-                "turn on", "turn it on", "turn it back on", "switch on", "switch it on", "switch it back on",
-                "enable", "enable it", "on", "back on", "lumos" -> "turn on flashlight"
-                "toggle", "toggle it", "switch", "switch it", "flip", "flip it" -> "toggle flashlight"
-                else -> null
+            "flashlight_on", "flashlight_off", "flashlight_toggle" -> {
+                val pctMatch = PERCENT_FOLLOW_UP_REGEX.matchEntire(s)
+                when {
+                    pctMatch != null -> "set flashlight to ${pctMatch.groupValues[1]}%"
+                    s in setOf("max", "maximum", "brighter", "make it brighter", "full") -> "lumos maxima"
+                    s in setOf("dim", "dimmer", "lower", "half") -> "set flashlight to 50%"
+                    s in setOf(
+                        "turn off", "turn it off", "switch off", "switch it off", "shut off", "shut it off",
+                        "power off", "disable", "disable it", "off", "nox"
+                    ) -> "turn off flashlight"
+                    s in setOf(
+                        "turn on", "turn it on", "turn it back on", "switch on", "switch it on", "switch it back on",
+                        "enable", "enable it", "on", "back on", "lumos"
+                    ) -> "turn on flashlight"
+                    s in setOf("toggle", "toggle it", "switch", "switch it", "flip", "flip it") -> "toggle flashlight"
+                    else -> null
+                }
             }
             "dnd_toggle" -> when (s) {
                 "turn off", "turn it off", "switch off", "switch it off", "disable", "disable it",
@@ -593,6 +691,10 @@ class CommandEngine(
                 "show them", "list them", "show all", "list all" -> "list reminders"
                 else -> null
             }
+            "math_eval", "unit_convert" -> resolveMathFollowUp(s)
+            "classic_utility" -> if (s in setOf("another", "another one", "one more", "more")) {
+                sessionState.lastExecutedNormalizedInput
+            } else null
             "weather_check" -> {
                 val cityMatch = Regex("""^(?:what about|how about|and in|and for|in)\s+(.+)$""").matchEntire(s)
                 val target = cityMatch?.groupValues?.get(1)?.trim()
@@ -604,6 +706,79 @@ class CommandEngine(
             }
             else -> null
         }
+    }
+
+    private fun isExplicitMathContinuationPrefix(normalized: String): Boolean =
+        normalized.startsWith("+") ||
+            normalized.startsWith("-") ||
+            normalized.startsWith("*") ||
+            normalized.startsWith("/") ||
+            Regex("""^(?:plus|minus|add|subtract|times|multiply|divided by|divide by|double|half|halve|twice|square root|sqrt)\b""")
+                .containsMatchIn(normalized)
+
+    private fun resolveMathFollowUp(s: String): String? {
+        val last = sessionState.lastMathValue ?: return null
+        val base = if (last % 1.0 == 0.0) last.toLong().toString() else last.toString()
+        return when {
+            s in setOf("double", "double it", "double that", "twice", "times 2", "multiply by 2", "x2") -> "$base * 2"
+            s in setOf("half", "half it", "half of it", "half of that", "halve it", "divide by 2") -> "$base / 2"
+            s in setOf("square root", "sqrt", "square root of that", "root") -> "square root of $base"
+            else -> {
+                val opMatch = Regex("""^(plus|\+|add|minus|-|subtract|times|\*|x|multiply by|divided by|divide by|/)\s+(-?\d+(?:\.\d+)?)$""").matchEntire(s)
+                if (opMatch != null) {
+                    val opSym = when (opMatch.groupValues[1]) {
+                        "plus", "+", "add" -> "+"
+                        "minus", "-", "subtract" -> "-"
+                        "times", "*", "x", "multiply by" -> "*"
+                        else -> "/"
+                    }
+                    "$base $opSym ${opMatch.groupValues[2]}"
+                } else null
+            }
+        }
+    }
+
+    private fun resolvePickOptionChoice(
+        normalized: String,
+        options: List<app.leo.assistant.core.command.ClarificationOption>
+    ): String? {
+        options.firstOrNull { opt ->
+            opt.label.equals(normalized, ignoreCase = true) ||
+                opt.value.equals(normalized, ignoreCase = true)
+        }?.let { return it.value }
+
+        Regex("""\b(first|1st|second|2nd|third|3rd|fourth|4th)\b""").find(normalized)?.let { match ->
+            val idx = when (match.groupValues[1]) {
+                "first", "1st" -> 0
+                "second", "2nd" -> 1
+                "third", "3rd" -> 2
+                "fourth", "4th" -> 3
+                else -> -1
+            }
+            options.getOrNull(idx)?.let { return it.value }
+        }
+
+        val clean = normalized
+            .removePrefix("the ")
+            .removePrefix("pick ")
+            .removePrefix("choose ")
+            .removePrefix("option ")
+            .removeSuffix(" one")
+            .removeSuffix(" 1")
+            .trim()
+        when (clean) {
+            "1", "one" -> return options.getOrNull(0)?.value
+            "2", "two" -> return options.getOrNull(1)?.value
+            "3", "three" -> return options.getOrNull(2)?.value
+            "4", "four" -> return options.getOrNull(3)?.value
+        }
+        val partialMatches = options.filter { opt ->
+            clean.length >= 2 && (
+                opt.label.lowercase().contains(clean) ||
+                    opt.detail.lowercase().contains(clean)
+                )
+        }
+        return if (partialMatches.size == 1) partialMatches.first().value else null
     }
 
     private fun stripContextualFillers(normalized: String): String {

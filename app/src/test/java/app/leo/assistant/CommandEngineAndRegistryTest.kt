@@ -19,6 +19,9 @@ import app.leo.assistant.core.command.CommandResult
 import app.leo.assistant.core.command.LensLaunchOutcome
 import app.leo.assistant.core.command.StopwatchAction
 import app.leo.assistant.core.command.SystemScreenTarget
+import app.leo.assistant.core.context.LeoNeuralContextEngine
+import app.leo.assistant.core.context.SoftIntent
+import app.leo.assistant.core.context.UserMood
 import app.leo.assistant.core.execution.CommandEngine
 import app.leo.assistant.core.parameters.MathExpressionEvaluator
 import app.leo.assistant.core.parameters.TimeDateParser
@@ -59,6 +62,7 @@ private class FakeCommandEnvironment : CommandEnvironment {
     var lastAlarm: Pair<Int, Int>? = null
     var lastTimerSeconds: Int? = null
     var lastCalledNumber: String? = null
+    var lastWhatsAppTarget: Pair<String?, String?>? = null
     var lastLaunchedApp: String? = null
     var lastWeatherQuery: String? = null
     var scheduledReminders = mutableListOf<ReminderRecord>()
@@ -136,7 +140,10 @@ private class FakeCommandEnvironment : CommandEnvironment {
     }
 
     override fun composeSms(numberOrEmpty: String?, messageBody: String?, displayName: String?) = true to "Opened SMS."
-    override fun openWhatsApp(phoneNumber: String?, messageBody: String?, displayName: String?) = true to "Opened WhatsApp."
+    override fun openWhatsApp(phoneNumber: String?, messageBody: String?, displayName: String?): Pair<Boolean, String> {
+        lastWhatsAppTarget = phoneNumber to messageBody
+        return true to "Opened WhatsApp."
+    }
     override fun readActiveNotifications(): List<ActiveNotificationSummary> = emptyList()
 
     override fun findApps(query: String) = fakeApps.filter { it.label.lowercase().contains(query.lowercase()) }
@@ -769,5 +776,80 @@ class CommandEngineAndRegistryTest {
         assertFalse(liveEngine.shouldFetchWebSuggestions("25 * 4"))
         assertFalse(liveEngine.shouldFetchWebSuggestions("my wifi password"))
         assertTrue(liveEngine.shouldFetchWebSuggestions("eiffel tower height"))
+    }
+
+    @Test
+    fun neuralContextEngine_classifiesMoodAndIndirectIntentsAndHandlesMoodRepliesWithoutWebHijack() = runTest {
+        val prefs = LeoPreferences()
+        val neural = LeoNeuralContextEngine()
+
+        // Mood detection accuracy across emotional phrasings
+        val tiredAnalysis = neural.analyze("i am so exhausted after a long day")
+        assertEquals(UserMood.TIRED_STRESSED, tiredAnalysis.mood.mood)
+
+        val frustratedAnalysis = neural.analyze("ugh nothing is working why does this happen")
+        assertEquals(UserMood.FRUSTRATED, frustratedAnalysis.mood.mood)
+
+        val happyAnalysis = neural.analyze("had a great day finished my work")
+        assertEquals(UserMood.WARM_AFFECTIONATE, happyAnalysis.mood.mood)
+
+        // End-to-end: tired message must answer warmly locally (NEVER hijack Chrome search)
+        env.internetAvailable = true
+        env.lastSearchQuery = null
+        val tiredRes = engine.processInput("I am so exhausted today", prefs) as CommandResult.Success
+        assertNull("Mood statement must never open web search", env.lastSearchQuery)
+        assertTrue(tiredRes.actions.any { it.payload.contains("Do Not Disturb", ignoreCase = true) })
+
+        // Fuzzy/indirect neural intent resolution: "it is too dark in here" -> FLASHLIGHT_ON
+        assertFalse(env.torchOn)
+        val fuzzyTorch = neural.analyze("it is too dark in here")
+        assertEquals(SoftIntent.FLASHLIGHT_ON, fuzzyTorch.bestIntent?.intent)
+        val torchRes = engine.processInput("it is too dark in here", prefs) as CommandResult.Success
+        assertTrue("Expected flashlight to turn on via neural intent, got $torchRes", env.torchOn)
+    }
+
+    @Test
+    fun riddleGuessingAndMathFollowUps_resolveNaturallyInContext() = runTest {
+        val prefs = LeoPreferences()
+        env.internetAvailable = true
+        env.lastSearchQuery = null
+
+        val riddle = engine.processInput("Tell me a riddle", prefs) as CommandResult.Success
+        assertTrue(riddle.message.contains("keys", ignoreCase = true))
+        val guessOk = engine.processInput("Is it a keyboard?", prefs) as CommandResult.Success
+        assertTrue(guessOk.message.contains("keyboard", ignoreCase = true))
+        assertNull(env.lastSearchQuery)
+
+        // Stateful math chaining
+        val calc1 = engine.processInput("25% of 840", prefs) as CommandResult.Success
+        assertTrue(calc1.message.contains("210"))
+        val doubled = engine.processInput("double it", prefs) as CommandResult.Success
+        assertTrue("Expected 420, got ${doubled.message}", doubled.message.contains("420"))
+        val plusEighty = engine.processInput("plus 80", prefs) as CommandResult.Success
+        assertTrue("Expected 500, got ${plusEighty.message}", plusEighty.message.contains("500"))
+        val halved = engine.processInput("half of that", prefs) as CommandResult.Success
+        assertTrue("Expected 250, got ${halved.message}", halved.message.contains("250"))
+    }
+
+    @Test
+    fun whatsappAmbiguousContact_resolvesClarificationWithFuzzyChoiceAndNormalizesTrailingPeriod() = runTest {
+        val prefs = LeoPreferences()
+        env.grantedPermissions += PermissionType.CONTACTS
+        env.fakeContacts += ContactMatch("Mom Home", "1112223333", "Home")
+        env.fakeContacts += ContactMatch("Mom Work", "4445556666", "Work")
+
+        val ask = engine.processInput("Message Mom on WhatsApp saying dinner is ready", prefs)
+        assertTrue("Expected Clarification for 2 Moms, got $ask", ask is CommandResult.NeedsClarification)
+
+        // Spoken natural follow-up "the second one" picks Mom Work cleanly without looping
+        val picked = engine.processInput("the second one", prefs)
+        assertTrue("Expected WhatsApp Success after choosing option, got $picked", picked is CommandResult.Success)
+        assertEquals("4445556666" to "dinner is ready", env.lastWhatsAppTarget)
+
+        // Trailing period must not trigger web search on simple command
+        env.lastSearchQuery = null
+        val hiDot = engine.processInput("hi.", prefs)
+        assertTrue(hiDot is CommandResult.Success)
+        assertNull(env.lastSearchQuery)
     }
 }

@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -196,6 +197,25 @@ class ReminderScheduler(
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val snoozeIntent = PendingIntent.getBroadcast(
+            context,
+            (id and 0x3FFFFFFF) + 100000,
+            Intent(context, ReminderReceiver::class.java).apply {
+                action = ReminderReceiver.ACTION_SNOOZE
+                putExtra(ReminderReceiver.EXTRA_REMINDER_ID, id)
+                putExtra(ReminderReceiver.EXTRA_REMINDER_TITLE, title)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val dismissIntent = PendingIntent.getBroadcast(
+            context,
+            (id and 0x3FFFFFFF) + 200000,
+            Intent(context, ReminderReceiver::class.java).apply {
+                action = ReminderReceiver.ACTION_DISMISS
+                putExtra(ReminderReceiver.EXTRA_REMINDER_ID, id)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_leo_shortcut)
             .setContentTitle("Leo Reminder")
@@ -204,6 +224,8 @@ class ReminderScheduler(
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setVisibility(visibility)
             .setContentIntent(tapIntent)
+            .addAction(0, "Snooze 10m", snoozeIntent)
+            .addAction(0, "Done", dismissIntent)
             .setAutoCancel(true)
             .setPriority(
                 if (prefs.reminderStyle == ReminderNotificationStyle.HIGH_PRIORITY) {
@@ -240,15 +262,38 @@ class ReminderReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         val id = intent.getIntExtra(EXTRA_REMINDER_ID, 1001)
         val title = intent.getStringExtra(EXTRA_REMINDER_TITLE) ?: "Reminder"
+        val action = intent.action
+
+        if (action == ACTION_DISMISS) {
+            runCatching { NotificationManagerCompat.from(context).cancel(id) }
+            pendingResult.finish()
+            return
+        }
+
+        val pm = context.getSystemService(PowerManager::class.java)
+        val wl = runCatching {
+            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LeoAssistant:ReminderDispatch")?.apply {
+                setReferenceCounted(false)
+                acquire(10_000L)
+            }
+        }.getOrNull()
+
         val app = context.applicationContext as? LeoApplication
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                if (app != null) {
+                if (action == ACTION_SNOOZE) {
+                    runCatching { NotificationManagerCompat.from(context).cancel(id) }
+                    app?.reminderScheduler?.scheduleReminder(
+                        title = title,
+                        triggerAtEpochMs = System.currentTimeMillis() + 10 * 60_000L
+                    )
+                } else if (app != null) {
                     val prefs = app.preferencesRepository.preferences.first()
                     app.reminderScheduler.showImmediateReminderNotification(title, prefs, id)
                     app.reminderStore.remove(id)
                 }
             } finally {
+                runCatching { if (wl?.isHeld == true) wl.release() }
                 pendingResult.finish()
             }
         }
@@ -257,6 +302,8 @@ class ReminderReceiver : BroadcastReceiver() {
     companion object {
         const val EXTRA_REMINDER_ID = "reminder_id"
         const val EXTRA_REMINDER_TITLE = "reminder_title"
+        const val ACTION_SNOOZE = "app.leo.assistant.REMINDER_SNOOZE"
+        const val ACTION_DISMISS = "app.leo.assistant.REMINDER_DISMISS"
     }
 }
 
@@ -266,7 +313,9 @@ class BootReceiver : BroadcastReceiver() {
         if (action !in setOf(
                 Intent.ACTION_BOOT_COMPLETED,
                 "android.intent.action.QUICKBOOT_POWERON",
-                Intent.ACTION_MY_PACKAGE_REPLACED
+                Intent.ACTION_MY_PACKAGE_REPLACED,
+                Intent.ACTION_TIME_CHANGED,
+                Intent.ACTION_TIMEZONE_CHANGED
             )
         ) {
             return

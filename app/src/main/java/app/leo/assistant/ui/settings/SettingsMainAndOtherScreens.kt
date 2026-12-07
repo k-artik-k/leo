@@ -6,6 +6,13 @@ import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -118,48 +125,63 @@ fun SettingsRootScreen(
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
-        if (selectedCategory == null) {
-            val q = searchQuery.trim().lowercase()
-            val visibleCategories = SettingsCategory.entries.filter { it != SettingsCategory.EASTER_EGGS }
-            val matches = remember(q) {
-                if (q.isEmpty()) visibleCategories
-                else visibleCategories.filter { cat ->
-                    cat.title.lowercase().contains(q) ||
-                        cat.subtitle.lowercase().contains(q) ||
-                        cat.keywords.any { it.contains(q) }
+        val motionMs = if (metrics.reducedMotion) 0 else 180
+        AnimatedContent(
+            targetState = selectedCategory,
+            transitionSpec = {
+                if (targetState != null) {
+                    (slideInHorizontally(animationSpec = tween(motionMs)) { it / 5 } + fadeIn(tween(motionMs)))
+                        .togetherWith(slideOutHorizontally(animationSpec = tween(motionMs)) { -it / 8 } + fadeOut(tween(motionMs)))
+                } else {
+                    (slideInHorizontally(animationSpec = tween(motionMs)) { -it / 5 } + fadeIn(tween(motionMs)))
+                        .togetherWith(slideOutHorizontally(animationSpec = tween(motionMs)) { it / 8 } + fadeOut(tween(motionMs)))
                 }
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rootScrollState)
-                    .padding(horizontal = metrics.horizontalPadding, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search settings") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    singleLine = true,
-                    shape = LeoControlShape,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                matches.forEach { cat ->
-                    SettingsCategoryRow(cat, onClick = { onSelectCategory(cat) })
+            },
+            label = "settings_nav"
+        ) { activeCat ->
+            if (activeCat == null) {
+                val q = searchQuery.trim().lowercase()
+                val visibleCategories = SettingsCategory.entries.filter { it != SettingsCategory.EASTER_EGGS }
+                val matches = remember(q) {
+                    if (q.isEmpty()) visibleCategories
+                    else visibleCategories.filter { cat ->
+                        cat.title.lowercase().contains(q) ||
+                            cat.subtitle.lowercase().contains(q) ||
+                            cat.keywords.any { it.contains(q) }
+                    }
                 }
-                if (matches.isEmpty()) {
-                    Text(
-                        text = "No settings categories match \"$searchQuery\".",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 12.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rootScrollState)
+                        .padding(horizontal = metrics.horizontalPadding, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Search settings") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        singleLine = true,
+                        shape = LeoControlShape,
+                        modifier = Modifier.fillMaxWidth()
                     )
+                    matches.forEach { cat ->
+                        SettingsCategoryRow(cat, onClick = { onSelectCategory(cat) })
+                    }
+                    if (matches.isEmpty()) {
+                        Text(
+                            text = "No settings categories match \"$searchQuery\".",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 12.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(20.dp))
                 }
-                Spacer(modifier = Modifier.height(20.dp))
+            } else {
+                contentForCategory(activeCat)
             }
-        } else {
-            contentForCategory(selectedCategory)
         }
     }
 }

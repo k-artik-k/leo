@@ -131,7 +131,7 @@ data class LeoPreferences(
     // C. Floating Window
     val floatingShortcutEnabled: Boolean = false,
     val floatingPanelEnabled: Boolean = true,
-    val floatingPanelAlpha: Float = 0.98f,
+    val floatingPanelAlpha: Float = 1.0f,
     val floatingPanelSizeFraction: Float = 0.96f,
     val shortcutSizeDp: Int = 56,
     val shortcutOpacity: Float = 0.90f,

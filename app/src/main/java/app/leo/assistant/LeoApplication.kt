@@ -19,6 +19,7 @@ import app.leo.assistant.commands.search.MapsNavigationExecutor
 import app.leo.assistant.commands.search.SearchAndWeatherExecutor
 import app.leo.assistant.core.command.AndroidCommandEnvironment
 import app.leo.assistant.core.command.CommandRegistry
+import app.leo.assistant.core.context.LeoNeuralContextEngine
 import app.leo.assistant.core.execution.CommandEngine
 import app.leo.assistant.diagnostics.DiagnosticsCollector
 import app.leo.assistant.eastereggs.EasterEggEngine
@@ -68,6 +69,7 @@ class LeoApplication : Application() {
     val easterEggRegistry by lazy { EasterEggRegistry() }
     val easterEggEngine by lazy { EasterEggEngine(easterEggRegistry, easterEggProgressStore) }
     val sessionEggTracker by lazy { SessionEggTracker() }
+    val neuralContextEngine by lazy { LeoNeuralContextEngine() }
 
     val commandEnvironment by lazy {
         AndroidCommandEnvironment(
@@ -100,7 +102,7 @@ class LeoApplication : Application() {
     }
 
     val commandEngine by lazy {
-        CommandEngine(commandEnvironment, commandRegistry, easterEggEngine, sessionEggTracker)
+        CommandEngine(commandEnvironment, commandRegistry, easterEggEngine, sessionEggTracker, neuralContextEngine)
     }
 
     val sessionCoordinator by lazy {

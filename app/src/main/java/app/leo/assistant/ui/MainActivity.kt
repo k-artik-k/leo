@@ -2,12 +2,21 @@ package app.leo.assistant.ui
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,10 +46,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.leo.assistant.LeoApplication
 import app.leo.assistant.assistant.activation.WakeWordMonitorService
+import app.leo.assistant.assistant.service.LeoVoiceInteractionService
 import app.leo.assistant.core.command.AndroidCommandEnvironment
 import app.leo.assistant.ocr.ScreenSearchActivity
 import app.leo.assistant.ocr.ScreenSearchBridge
 import app.leo.assistant.permissions.PermissionType
+import app.leo.assistant.storage.AnimationIntensity
 import app.leo.assistant.storage.LeoPreferences
 import app.leo.assistant.storage.StartScreen
 import app.leo.assistant.training.TrainingSnapshot
@@ -154,12 +165,7 @@ class MainActivity : ComponentActivity() {
                             triggerCameraOcr = true
                         }
                         AndroidCommandEnvironment.EVENT_SEARCH_SCREEN -> {
-                            ScreenSearchBridge.setCapturing(true)
-                            startActivity(Intent(this@MainActivity, ScreenSearchActivity::class.java).apply {
-                                putExtra(ScreenSearchActivity.EXTRA_PRE_CAPTURE_DELAY_MS, 440L)
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                            })
-                            runCatching { moveTaskToBack(true) }
+                            launchDirectScreenSearch(app)
                         }
                         AndroidCommandEnvironment.EVENT_OPEN_TRAINING -> {
                             currentPage = MainPage.TRAIN
@@ -190,7 +196,21 @@ class MainActivity : ComponentActivity() {
                             .padding(innerPadding)
                             .imePadding()
                     ) {
-                        when (currentPage) {
+                        val motionMs = if (prefs.reducedMotion || prefs.animationIntensity == AnimationIntensity.OFF) 0 else 190
+                        AnimatedContent(
+                            targetState = currentPage,
+                            transitionSpec = {
+                                if (targetState == MainPage.ASSISTANT) {
+                                    (slideInHorizontally(animationSpec = tween(motionMs)) { -it / 6 } + fadeIn(tween(motionMs)))
+                                        .togetherWith(slideOutHorizontally(animationSpec = tween(motionMs)) { it / 6 } + fadeOut(tween(motionMs)))
+                                } else {
+                                    (slideInHorizontally(animationSpec = tween(motionMs)) { it / 6 } + fadeIn(tween(motionMs)))
+                                        .togetherWith(slideOutHorizontally(animationSpec = tween(motionMs)) { -it / 6 } + fadeOut(tween(motionMs)))
+                                }
+                            },
+                            label = "main_page_nav"
+                        ) { targetPage ->
+                        when (targetPage) {
                             MainPage.ASSISTANT -> {
                                 val learned = remember(trainSnap) {
                                     app.trainer.topContextualShortcuts(trainSnap, limit = 4)
@@ -226,12 +246,7 @@ class MainActivity : ComponentActivity() {
                                         })
                                     },
                                     onSearchScreen = {
-                                        ScreenSearchBridge.setCapturing(true)
-                                        startActivity(Intent(this@MainActivity, ScreenSearchActivity::class.java).apply {
-                                            putExtra(ScreenSearchActivity.EXTRA_PRE_CAPTURE_DELAY_MS, 440L)
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                                        })
-                                        runCatching { moveTaskToBack(true) }
+                                        launchDirectScreenSearch(app)
                                     },
                                     onOpenSearch = { currentPage = MainPage.SEARCH },
                                     onOpenExplore = { currentPage = MainPage.EXPLORE },
@@ -429,6 +444,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+                        }
                     }
                 }
             }
@@ -457,6 +473,37 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         (application as LeoApplication).sessionCoordinator.setAppForeground(false)
         super.onPause()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        val app = application as LeoApplication
+        if (!isChangingConfigurations && !FloatingAssistantOverlayService.isPanelActive) {
+            app.speechCoordinator.stopListening()
+            app.ttsManager.stopSpeaking()
+        }
+    }
+
+    private fun launchDirectScreenSearch(app: LeoApplication) {
+        ScreenSearchBridge.setCapturing(true)
+        if (LeoVoiceInteractionService.isReady()) {
+            runCatching { moveTaskToBack(true) }
+            Handler(Looper.getMainLooper()).postDelayed({
+                if (!LeoVoiceInteractionService.requestDirectScreenSearch()) {
+                    startActivity(Intent(this, ScreenSearchActivity::class.java).apply {
+                        putExtra(ScreenSearchActivity.EXTRA_SKIP_ASSIST_SESSION, true)
+                        putExtra(ScreenSearchActivity.EXTRA_PRE_CAPTURE_DELAY_MS, 280L)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                    })
+                }
+            }, 260L)
+        } else {
+            startActivity(Intent(this, ScreenSearchActivity::class.java).apply {
+                putExtra(ScreenSearchActivity.EXTRA_PRE_CAPTURE_DELAY_MS, 440L)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            })
+            runCatching { moveTaskToBack(true) }
+        }
     }
 
     override fun onDestroy() {

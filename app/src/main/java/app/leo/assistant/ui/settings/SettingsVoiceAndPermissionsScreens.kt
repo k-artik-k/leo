@@ -523,11 +523,13 @@ fun ActivationSettingsScreen(
     val scope = rememberCoroutineScope()
     val roleHelper = remember { RoleAssistantHelper(context) }
     var isDefaultAssistant by remember { mutableStateOf(roleHelper.isDefaultAssistant()) }
+    var batteryUnrestricted by remember { mutableStateOf(permissionManager.isBatteryOptimizationIgnored()) }
 
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 isDefaultAssistant = roleHelper.isDefaultAssistant()
+                batteryUnrestricted = permissionManager.isBatteryOptimizationIgnored()
             }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
@@ -663,13 +665,23 @@ fun ActivationSettingsScreen(
             onCheckedChange = { c -> scope.launch { onUpdatePrefs { it.copy(listenAfterWakeWord = c) } } }
         )
 
-        SettingsSectionTitle("Supported Activation Methods & Infinix XOS Tips")
+        SettingsSectionTitle("Background Reliability & Supported Activation")
+        Text(
+            text = if (batteryUnrestricted) {
+                "Background battery mode: Unrestricted (ready for multi-hour wake word & reminders)."
+            } else {
+                "Background battery mode: Optimized (grant Unrestricted battery access so Android won't pause wake word or reminders after long screen-off periods)."
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (batteryUnrestricted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+        )
+        Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = "• App icon & long-press Home shortcut (Ask Leo / Scan Text)\n" +
                 "• Quick Settings Tile (add \"Ask Leo\" from your status bar tiles)\n" +
                 "• Optional Movable Floating Shortcut (Settings -> Floating Window)\n" +
                 "• Android Default Digital Assistant role\n\n" +
-                "XOS / Android 14 note: Phone Master may pause foreground wake-word or floating services unless battery optimization is exempted.",
+                "XOS / Android 14 note: Phone Master / OEM savers may pause foreground wake-word or floating services unless battery optimization is set to Unrestricted.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

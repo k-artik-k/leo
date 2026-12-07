@@ -87,8 +87,10 @@ import app.leo.assistant.ocr.OfflineOcrProcessor
 import app.leo.assistant.storage.LeoPreferences
 import app.leo.assistant.ui.theme.LeoControlShape
 import app.leo.assistant.ui.theme.LocalLeoMetrics
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -212,7 +214,9 @@ fun SearchAndOcrScreen(
             webSuggestions = emptyList()
             return@LaunchedEffect
         }
-        localSuggestions = liveSearchEngine.localLiveSuggestions(q)
+        localSuggestions = withContext(Dispatchers.Default) {
+            liveSearchEngine.localLiveSuggestions(q)
+        }
         if (prefs.liveWebSuggestionsEnabled && liveSearchEngine.shouldFetchWebSuggestions(q)) {
             delay(220L)
             webSuggestions = liveSearchEngine.fetchWebAutocomplete(q)

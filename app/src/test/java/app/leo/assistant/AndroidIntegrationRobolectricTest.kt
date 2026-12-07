@@ -208,7 +208,7 @@ class AndroidIntegrationRobolectricTest {
     }
 
     @Test
-    fun reminderNotificationDispatch_postsHighPriorityAlert() = runTest {
+    fun reminderNotificationDispatch_postsHighPriorityAlertWithSnoozeAndDoneActions() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val shadowApp = org.robolectric.Shadows.shadowOf(context as android.app.Application)
         shadowApp.grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -217,7 +217,11 @@ class AndroidIntegrationRobolectricTest {
 
         val nm = context.getSystemService(android.app.NotificationManager::class.java)
         val shadowNm = org.robolectric.Shadows.shadowOf(nm)
-        org.junit.Assert.assertNotNull(shadowNm.getNotification(4242))
+        val notif = shadowNm.getNotification(4242)
+        org.junit.Assert.assertNotNull(notif)
+        val actionTitles = notif.actions?.map { it.title.toString() }.orEmpty()
+        assertTrue(actionTitles.contains("Snooze 10m"))
+        assertTrue(actionTitles.contains("Done"))
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

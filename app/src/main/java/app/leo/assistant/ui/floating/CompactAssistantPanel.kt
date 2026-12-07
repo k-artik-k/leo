@@ -207,8 +207,17 @@ fun CompactAssistantPanel(
                             )
                         }
                 ) {
-                    // Drag handle
-                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    // Drag handle (tap handle or drag header to resize/expand cleanly)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onUserInteraction()
+                                expandedResponseArea = !expandedResponseArea
+                            }
+                            .padding(vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Box(
                             modifier = Modifier
                                 .width(36.dp)
@@ -218,7 +227,7 @@ fun CompactAssistantPanel(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
 
                     // Top header with Leo crest & conversational prompt
                     Row(
@@ -249,6 +258,14 @@ fun CompactAssistantPanel(
                         }
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            uiState.autoDismissCountdownSec?.let { sec ->
+                                Text(
+                                    text = "${sec}s",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(end = 6.dp)
+                                )
+                            }
                             IconButton(onClick = onExpandToFullscreen, modifier = Modifier.size(32.dp)) {
                                 Icon(Icons.Rounded.OpenInFull, contentDescription = "Open full screen", modifier = Modifier.size(18.dp))
                             }
@@ -290,10 +307,6 @@ fun CompactAssistantPanel(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = maxH)
-                            .clickable {
-                                onUserInteraction()
-                                expandedResponseArea = !expandedResponseArea
-                            }
                     ) {
                         items(uiState.messages, key = { it.id }) { msg ->
                             ClassicAssistantMessageRow(
@@ -303,7 +316,8 @@ fun CompactAssistantPanel(
                                 onCancel = onCancel,
                                 onActionClick = onActionClick,
                                 onRequestPermissions = onRequestPermissions,
-                                onUserInteraction = onUserInteraction
+                                onUserInteraction = onUserInteraction,
+                                modifier = Modifier.animateItem()
                             )
                         }
                     }

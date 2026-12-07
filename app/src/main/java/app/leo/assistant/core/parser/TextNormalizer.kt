@@ -89,7 +89,10 @@ object TextNormalizer {
             text = text.replace(regex, replacement)
         }
 
-        text = text.replace(Regex("[?!]+$"), "").trim()
+        text = text.replace(Regex("[?!,;]+$"), "").trim()
+        if (!Regex("""[a-z0-9]+\.[a-z]{2,}$""").containsMatchIn(text) && !text.endsWith("..")) {
+            text = text.removeSuffix(".").trim()
+        }
         text = SpokenNumberNormalizer.normalizeSpokenText(text)
         return text.replace(Regex("\\s+"), " ")
     }

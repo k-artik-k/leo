@@ -828,6 +828,12 @@ class CommandRegistry(
                         retryInput = ctx.rawInput
                     )
                 }
+                val selectedNumber = ctx.clarificationReply["selected_contact_phone"]
+                val selectedName = ctx.clarificationReply["selected_contact_name"]
+                if (!selectedNumber.isNullOrBlank()) {
+                    val (ok, msg) = env.openWhatsApp(selectedNumber, body, selectedName)
+                    return@CommandDefinition if (ok) CommandResult.Success(msg, dismissSurface = true) else CommandResult.Failure(msg)
+                }
                 val matches = env.findContacts(targetName)
                 when {
                     matches.isEmpty() -> CommandResult.Failure("No contact found for \"$targetName\".")

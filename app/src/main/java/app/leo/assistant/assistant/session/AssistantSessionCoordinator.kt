@@ -27,6 +27,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 enum class MessageSender {
     USER, LEO
@@ -91,7 +93,9 @@ class AssistantSessionCoordinator(
     @Volatile
     private var lastUserInteractionMs: Long = System.currentTimeMillis()
     private var lastProcessedSpeechRef: String? = null
+    private var lastProcessedSpeechAtMs: Long = 0L
     private var lastTurnWasVoice: Boolean = false
+    private val executionMutex = Mutex()
 
     var onRequestDismissSurface: (() -> Unit)? = null
 
@@ -147,12 +151,14 @@ class AssistantSessionCoordinator(
                         val text = listen.finalText
                         val sample = listen.acousticSample
                         val ownerGateActive = currentVoiceProfile.ownerOnlyMode && currentVoiceProfile.sampleCount >= 3
+                        val now = System.currentTimeMillis()
+                        val isDuplicate = text == lastProcessedSpeechRef && (now - lastProcessedSpeechAtMs) < 700L
                         if (ownerGateActive && (sample == null || !VoiceAndUsageTrainer.matchesOwnerVoice(currentVoiceProfile, sample))) {
                             appendLeoMessage("Voice didn't match owner profile.", MessageKind.ERROR)
-                        } else if (text.isNotBlank() && text != lastProcessedSpeechRef) {
+                        } else if (text.isNotBlank() && !isDuplicate) {
                             lastProcessedSpeechRef = text
+                            lastProcessedSpeechAtMs = now
                             submitInput(text, isVoice = true)
-                            lastProcessedSpeechRef = null
                         }
                     }
                     is SpeechListenState.Error -> {
@@ -245,26 +251,28 @@ class AssistantSessionCoordinator(
         val allowSpeechReply = isVoice || (isClarificationAnswer && lastTurnWasVoice)
 
         scope.launch {
-            val prefs = preferencesRepository.preferences.first()
-            currentPrefs = prefs
+            executionMutex.withLock {
+                val prefs = preferencesRepository.preferences.first()
+                currentPrefs = prefs
 
-            if (!isVoice || prefs.showRecognizedSpeech) {
-                appendMessage(
-                    SessionMessage(
-                        id = messageCounter++,
-                        sender = MessageSender.USER,
-                        text = text
+                if (!isVoice || prefs.showRecognizedSpeech) {
+                    appendMessage(
+                        SessionMessage(
+                            id = messageCounter++,
+                            sender = MessageSender.USER,
+                            text = text
+                        )
                     )
-                )
-            }
+                }
 
-            val result = commandEngine.processInput(
-                rawInput = text,
-                prefs = prefs,
-                isClarificationAnswer = isClarificationAnswer,
-                speechCorrections = currentCorrections
-            )
-            handleCommandResult(result, prefs, allowSpeech = allowSpeechReply)
+                val result = commandEngine.processInput(
+                    rawInput = text,
+                    prefs = prefs,
+                    isClarificationAnswer = isClarificationAnswer,
+                    speechCorrections = currentCorrections
+                )
+                handleCommandResult(result, prefs, allowSpeech = allowSpeechReply)
+            }
         }
     }
 
@@ -273,9 +281,11 @@ class AssistantSessionCoordinator(
         cancelAutoDismiss()
         resolvePriorPromptsInMessages()
         scope.launch {
-            val prefs = preferencesRepository.preferences.first()
-            val result = commandEngine.confirmPendingAction()
-            handleCommandResult(result, prefs, allowSpeech = lastTurnWasVoice)
+            executionMutex.withLock {
+                val prefs = preferencesRepository.preferences.first()
+                val result = commandEngine.confirmPendingAction()
+                handleCommandResult(result, prefs, allowSpeech = lastTurnWasVoice)
+            }
         }
     }
 
@@ -284,10 +294,12 @@ class AssistantSessionCoordinator(
         cancelAutoDismiss()
         resolvePriorPromptsInMessages()
         ttsManager.stopSpeaking()
-        val result = commandEngine.cancelPendingAction()
         scope.launch {
-            val prefs = preferencesRepository.preferences.first()
-            handleCommandResult(result, prefs, allowSpeech = false)
+            executionMutex.withLock {
+                val result = commandEngine.cancelPendingAction()
+                val prefs = preferencesRepository.preferences.first()
+                handleCommandResult(result, prefs, allowSpeech = false)
+            }
         }
     }
 
@@ -307,6 +319,7 @@ class AssistantSessionCoordinator(
             "reveal_answer" -> {
                 val targetMsg = resolveRevealMessage(sourceMessageId) ?: return
                 consumeActionOnMessage(targetMsg.id) { it.id == "reveal_answer" }
+                commandEngine.markRiddleResolved()
                 val ans = "Answer: ${action.payload}"
                 appendLeoMessage(ans, MessageKind.SUCCESS)
             }

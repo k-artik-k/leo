@@ -389,6 +389,8 @@ class OfflineSpeechCoordinator(private val context: Context) {
                             _listenState.value = SpeechListenState.Error("Audio capture interrupted.")
                             voskActive = false
                             break
+                        } else {
+                            kotlinx.coroutines.delay(10L)
                         }
 
                         val silenceElapsed = now - lastSpeechMs
@@ -486,8 +488,7 @@ class OfflineSpeechCoordinator(private val context: Context) {
                 if (sessionSeq.get() != mySeq) return
                 val keepAsUserPrompt = error == SpeechRecognizer.ERROR_NO_MATCH ||
                     error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
-                    error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ||
-                    error == SpeechRecognizer.ERROR_AUDIO
+                    error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
                 if (fallbackToVoskOnError && !keepAsUserPrompt) {
                     startVoskListening(mySeq, timeoutSec, showPartial)
                     return

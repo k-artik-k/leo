@@ -93,6 +93,8 @@ class FloatingAssistantOverlayService :
 
     private var bubbleView: View? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
+    private var lastBubbleX: Int? = null
+    private var lastBubbleY: Int? = null
     private var panelView: View? = null
     private var panelParams: WindowManager.LayoutParams? = null
 
@@ -204,11 +206,12 @@ class FloatingAssistantOverlayService :
             return
         }
 
-        val initialX = if (prefs.preferredEdge == PreferredEdge.RIGHT) {
+        val initialX = lastBubbleX ?: if (prefs.preferredEdge == PreferredEdge.RIGHT) {
             displayWidth - sizePx - 18
         } else {
             18
         }
+        val initialY = lastBubbleY ?: (resources.displayMetrics.heightPixels / 2)
 
         val params = WindowManager.LayoutParams(
             sizePx,
@@ -218,8 +221,8 @@ class FloatingAssistantOverlayService :
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = initialX
-            y = resources.displayMetrics.heightPixels / 2
+            x = initialX.coerceIn(0, (displayWidth - sizePx).coerceAtLeast(0))
+            y = initialY.coerceIn(80, (resources.displayMetrics.heightPixels - sizePx - 80).coerceAtLeast(80))
         }
 
         val touchSlop = ViewConfiguration.get(this).scaledTouchSlop.coerceAtLeast(16)
@@ -290,8 +293,10 @@ class FloatingAssistantOverlayService :
                         val dy = (event.rawY - startRawY).toInt()
                         if (abs(dx) > touchSlop || abs(dy) > touchSlop) moved = true
                         if (moved) {
-                            params.x = (startX + dx).coerceIn(0, displayWidth - params.width)
-                            params.y = (startY + dy).coerceIn(80, resources.displayMetrics.heightPixels - params.height - 80)
+                            params.x = (startX + dx).coerceIn(0, (displayWidth - params.width).coerceAtLeast(0))
+                            params.y = (startY + dy).coerceIn(80, (resources.displayMetrics.heightPixels - params.height - 80).coerceAtLeast(80))
+                            lastBubbleX = params.x
+                            lastBubbleY = params.y
                             runCatching { windowManager.updateViewLayout(this, params) }
                         }
                         true
@@ -306,7 +311,12 @@ class FloatingAssistantOverlayService :
                             } else {
                                 18
                             }
+                            lastBubbleX = params.x
+                            lastBubbleY = params.y
                             runCatching { windowManager.updateViewLayout(this, params) }
+                        } else {
+                            lastBubbleX = params.x
+                            lastBubbleY = params.y
                         }
                         true
                     }
@@ -387,7 +397,7 @@ class FloatingAssistantOverlayService :
                     val imeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom
                     val navBottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom
                     val targetY = if (imeBottom > 0) (imeBottom - navBottom).coerceAtLeast(0) else 0
-                    if (params.y != targetY) {
+                    if (params.y != targetY && v.isAttachedToWindow) {
                         params.y = targetY
                         runCatching { windowManager.updateViewLayout(v, params) }
                     }
@@ -445,7 +455,9 @@ class FloatingAssistantOverlayService :
                                     params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                                 }
                                 // Must update WindowManager using the root WindowManager-attached panelRoot, not composeView!
-                                runCatching { windowManager.updateViewLayout(panelRoot, params) }
+                                if (panelRoot.isAttachedToWindow) {
+                                    runCatching { windowManager.updateViewLayout(panelRoot, params) }
+                                }
                                 if (enableInput) {
                                     panelRoot.requestFocus()
                                     panelRoot.post {
@@ -454,7 +466,9 @@ class FloatingAssistantOverlayService :
                                     }
                                 } else {
                                     params.y = 0
-                                    runCatching { windowManager.updateViewLayout(panelRoot, params) }
+                                    if (panelRoot.isAttachedToWindow) {
+                                        runCatching { windowManager.updateViewLayout(panelRoot, params) }
+                                    }
                                 }
                             },
                             onDownloadSpeechPack = { coordinator.downloadAndroidSpeechPack() },
@@ -524,6 +538,10 @@ class FloatingAssistantOverlayService :
     }
 
     private fun removeBubble() {
+        bubbleParams?.let {
+            lastBubbleX = it.x
+            lastBubbleY = it.y
+        }
         bubbleView?.let { runCatching { windowManager.removeView(it) } }
         bubbleView = null
         bubbleParams = null

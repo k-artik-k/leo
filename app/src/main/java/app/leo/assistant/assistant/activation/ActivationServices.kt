@@ -10,10 +10,14 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.service.quicksettings.TileService
 import androidx.core.app.NotificationCompat
@@ -32,11 +36,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import org.vosk.Model
@@ -122,12 +129,23 @@ class WakeWordMonitorService : Service() {
     private var latestVoiceProfile = VoiceAcousticProfile()
     @Volatile
     private var isScreenInteractive = true
+    @Volatile
+    private var externalRecorderConflict = false
+    private var audioManager: AudioManager? = null
+    private var recordingCallback: AudioManager.AudioRecordingCallback? = null
+    private var screenOffWakeLock: PowerManager.WakeLock? = null
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
-                Intent.ACTION_SCREEN_OFF -> isScreenInteractive = false
-                Intent.ACTION_SCREEN_ON -> isScreenInteractive = true
+                Intent.ACTION_SCREEN_OFF -> {
+                    isScreenInteractive = false
+                    notifyStateChanged()
+                }
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                    isScreenInteractive = true
+                    notifyStateChanged()
+                }
             }
         }
     }
@@ -158,6 +176,8 @@ class WakeWordMonitorService : Service() {
             .setSmallIcon(R.drawable.ic_leo_shortcut)
             .setContentTitle("\"Hey Leo\" wake ready")
             .setContentText("Only detects \"Hey Leo\" locally — zero audio stored")
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setOngoing(true)
             .setContentIntent(openPending)
             .addAction(0, "Stop", stopPending)
@@ -188,17 +208,38 @@ class WakeWordMonitorService : Service() {
 
         if (!running) {
             running = true
+            audioManager = getSystemService(AudioManager::class.java)
             runCatching {
                 val filter = IntentFilter().apply {
                     addAction(Intent.ACTION_SCREEN_OFF)
                     addAction(Intent.ACTION_SCREEN_ON)
+                    addAction(Intent.ACTION_USER_PRESENT)
                 }
                 // Protected system-only broadcasts require RECEIVER_EXPORTED on Android 13/14 OEMs
                 ContextCompat.registerReceiver(this, screenReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val cb = object : AudioManager.AudioRecordingCallback() {
+                    override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>?) {
+                        val ownSessionId = activeRecorder?.audioSessionId ?: -1
+                        val someoneElseRecording = configs.orEmpty().any { cfg ->
+                            cfg.clientAudioSessionId != ownSessionId && cfg.isClientSilenced.not()
+                        }
+                        if (externalRecorderConflict != someoneElseRecording) {
+                            externalRecorderConflict = someoneElseRecording
+                            notifyStateChanged()
+                        }
+                    }
+                }
+                recordingCallback = cb
+                runCatching {
+                    audioManager?.registerAudioRecordingCallback(cb, Handler(Looper.getMainLooper()))
+                }
+            }
             prefsJob = serviceScope.launch {
                 app.preferencesRepository.preferences.collectLatest { p ->
                     latestPrefs = p
+                    notifyStateChanged()
                     if (!p.wakeWordEnabled) {
                         stopSelfCleanly()
                     }
@@ -286,6 +327,25 @@ class WakeWordMonitorService : Service() {
                 }
             }
 
+            fun updateScreenOffWakeLock(shouldHold: Boolean) {
+                if (shouldHold) {
+                    if (screenOffWakeLock == null && powerManager != null) {
+                        screenOffWakeLock = runCatching {
+                            powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LeoAssistant:WakeWordScreenOff").apply {
+                                setReferenceCounted(false)
+                            }
+                        }.getOrNull()
+                    }
+                    runCatching {
+                        if (screenOffWakeLock?.isHeld == false) screenOffWakeLock?.acquire(6 * 60 * 60 * 1000L)
+                    }
+                } else {
+                    runCatching {
+                        if (screenOffWakeLock?.isHeld == true) screenOffWakeLock?.release()
+                    }
+                }
+            }
+
             try {
                 while (running) {
                     val prefs = latestPrefs
@@ -293,19 +353,25 @@ class WakeWordMonitorService : Service() {
                     isScreenInteractive = interactiveNow
                     val shouldPauseMic = pausedForCapture ||
                         pausedWhileAwake ||
+                        externalRecorderConflict ||
                         (prefs.wakeWordPauseScreenOff && !interactiveNow)
 
                     if (shouldPauseMic) {
+                        updateScreenOffWakeLock(false)
                         closeLiveRecorder()
                         clearWakeRing()
                         _status.value = when {
+                            externalRecorderConflict -> "Mic paused (in use by another app)"
                             prefs.wakeWordPauseScreenOff && !isScreenInteractive -> "Mic off (screen off)"
                             pausedWhileAwake || pausedForCapture -> "Mic paused (Leo active)"
                             else -> "Paused"
                         }
-                        kotlinx.coroutines.delay(200L)
+                        awaitNextStateSignal(maxWaitMs = if (!interactiveNow && prefs.wakeWordPauseScreenOff) 15_000L else 400L)
                         continue
                     }
+
+                    // Keep partial wake lock ONLY when screen is off AND user explicitly allows screen-off listening
+                    updateScreenOffWakeLock(!prefs.wakeWordPauseScreenOff && !interactiveNow)
 
                     if (prefs.assistantDisplayName != configuredName) {
                         configuredName = prefs.assistantDisplayName
@@ -423,11 +489,21 @@ class WakeWordMonitorService : Service() {
                             clearWakeRing()
                             rec.reset()
                         }
+                    } else if (read < 0) {
+                        buffer.fill(0)
+                        clearWakeRing()
+                        closeLiveRecorder()
+                        runCatching { recognizer?.reset() }
+                        _status.value = "Waiting for microphone..."
+                        delay(850L)
                     } else {
                         buffer.fill(0)
+                        delay(15L)
                     }
                 }
             } finally {
+                updateScreenOffWakeLock(false)
+                screenOffWakeLock = null
                 buffer.fill(0)
                 clearWakeRing()
                 closeLiveRecorder()
@@ -458,6 +534,7 @@ class WakeWordMonitorService : Service() {
 
     private fun stopSelfCleanly() {
         running = false
+        notifyStateChanged()
         monitorJob?.cancel()
         prefsJob?.cancel()
         trainerJob?.cancel()
@@ -468,7 +545,18 @@ class WakeWordMonitorService : Service() {
 
     override fun onDestroy() {
         running = false
+        notifyStateChanged()
         runCatching { unregisterReceiver(screenReceiver) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            recordingCallback?.let { cb ->
+                runCatching { audioManager?.unregisterAudioRecordingCallback(cb) }
+            }
+            recordingCallback = null
+        }
+        runCatching {
+            if (screenOffWakeLock?.isHeld == true) screenOffWakeLock?.release()
+        }
+        screenOffWakeLock = null
         monitorJob?.cancel()
         prefsJob?.cancel()
         trainerJob?.cancel()
@@ -490,12 +578,24 @@ class WakeWordMonitorService : Service() {
         @Volatile
         private var pausedWhileAwake: Boolean = false
 
+        private val wakeSignalChannel = Channel<Unit>(Channel.CONFLATED)
+
+        private fun notifyStateChanged() {
+            wakeSignalChannel.trySend(Unit)
+        }
+
+        private suspend fun awaitNextStateSignal(maxWaitMs: Long) {
+            withTimeoutOrNull(maxWaitMs) { wakeSignalChannel.receive() }
+        }
+
         fun setPausedForForegroundMic(paused: Boolean) {
             pausedForCapture = paused
+            notifyStateChanged()
         }
 
         fun setAssistantAwakePause(paused: Boolean) {
             pausedWhileAwake = paused
+            notifyStateChanged()
         }
 
         fun isPausedForForegroundMic(): Boolean = pausedForCapture || pausedWhileAwake

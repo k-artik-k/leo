@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 
 data class InstalledAppInfo(
     val label: String,
@@ -35,7 +36,24 @@ class InstalledAppResolver(private val context: Context) {
         "chrome" to listOf("chrome")
     )
 
-    fun listLaunchableApps(): List<InstalledAppInfo> {
+    private val cacheLock = Any()
+    @Volatile
+    private var cachedApps: List<InstalledAppInfo> = emptyList()
+    @Volatile
+    private var cacheTimestampElapsedMs: Long = 0L
+
+    fun invalidateCache() {
+        synchronized(cacheLock) {
+            cachedApps = emptyList()
+            cacheTimestampElapsedMs = 0L
+        }
+    }
+
+    fun listLaunchableApps(forceRefresh: Boolean = false): List<InstalledAppInfo> {
+        val now = runCatching { SystemClock.elapsedRealtime() }.getOrDefault(0L)
+        if (!forceRefresh && cachedApps.isNotEmpty() && now > 0L && (now - cacheTimestampElapsedMs) < 25_000L) {
+            return cachedApps
+        }
         val pm = context.packageManager
         val mainIntent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
@@ -46,7 +64,7 @@ class InstalledAppResolver(private val context: Context) {
             @Suppress("DEPRECATION")
             pm.queryIntentActivities(mainIntent, 0)
         }
-        return resolveInfos
+        val loaded = resolveInfos
             .asSequence()
             .filter { it.activityInfo.packageName != context.packageName }
             .mapNotNull { ri ->
@@ -58,6 +76,11 @@ class InstalledAppResolver(private val context: Context) {
             .distinctBy { it.packageName }
             .sortedBy { it.label.lowercase() }
             .toList()
+        synchronized(cacheLock) {
+            cachedApps = loaded
+            cacheTimestampElapsedMs = now
+        }
+        return loaded
     }
 
     fun findMatches(rawQuery: String): List<InstalledAppInfo> {

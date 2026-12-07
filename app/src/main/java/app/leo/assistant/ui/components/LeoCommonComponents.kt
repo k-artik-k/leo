@@ -7,11 +7,17 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -148,10 +154,20 @@ fun LeoClassicHorizonBar(
     active: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val barThickness by animateDpAsState(
+        targetValue = if (active) 2.dp else 1.dp,
+        animationSpec = tween(durationMillis = 180),
+        label = "horizon_thickness"
+    )
+    val barColor by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        animationSpec = tween(durationMillis = 180),
+        label = "horizon_color"
+    )
     HorizontalDivider(
         modifier = modifier.fillMaxWidth(),
-        thickness = if (active) 2.dp else 1.dp,
-        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        thickness = barThickness,
+        color = barColor
     )
 }
 
@@ -188,7 +204,15 @@ fun LeoListeningIndicator(
         0f
     }
 
-    val clampedLevel = audioLevel.coerceIn(0.10f, 1f)
+    val clampedTarget = if (isListening || isSpeaking) audioLevel.coerceIn(0.12f, 1f) else 0.08f
+    val dampedLevel by animateFloatAsState(
+        targetValue = clampedTarget,
+        animationSpec = spring(
+            dampingRatio = 0.72f,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "damped_audio_level"
+    )
 
     Canvas(
         modifier = modifier
@@ -200,7 +224,7 @@ fun LeoListeningIndicator(
         val cy = h / 2f
 
         if (isListening && listeningStyle == ListeningAnimStyle.MINIMAL_LINE) {
-            val span = w * (0.28f + 0.56f * clampedLevel)
+            val span = w * (0.28f + 0.56f * dampedLevel)
             drawLine(
                 color = primary,
                 start = Offset((w - span) / 2f, cy),
@@ -213,7 +237,7 @@ fun LeoListeningIndicator(
 
         if (isListening && listeningStyle == ListeningAnimStyle.PULSE_RING) {
             val baseR = h * 0.24f
-            val extra = h * 0.16f * clampedLevel * (0.65f + 0.35f * sin(phase))
+            val extra = h * 0.16f * dampedLevel * (0.65f + 0.35f * sin(phase))
             drawRect(
                 color = primary.copy(alpha = 0.22f),
                 topLeft = Offset(w / 2f - (baseR + extra), cy - (baseR + extra)),
@@ -227,31 +251,32 @@ fun LeoListeningIndicator(
             return@Canvas
         }
 
-        val count = 4
-        val spacing = 11.dp.toPx()
-        val barW = 4.5.dp.toPx()
+        val count = 5
+        val spacing = 9.5.dp.toPx()
+        val barW = 4.dp.toPx()
+        val envelope = listOf(0.58f, 0.86f, 1.0f, 0.86f, 0.58f)
         val startX = (w - (count - 1) * spacing) / 2f
         val barColor = if (isListening || isSpeaking) primary else muted
 
         for (i in 0 until count) {
             val wave = if (isListening || isSpeaking) {
-                val amp = if (isListening) clampedLevel else 0.72f
-                ((sin(phase + i * 0.9f) + 1f) / 2f) * amp
+                val amp = if (isListening) dampedLevel else 0.72f
+                (((sin(phase + i * 0.85f) + 1f) / 2f) * amp * envelope[i])
             } else {
                 0f
             }
 
             if (isListening || (isSpeaking && speakingStyle == SpeakingAnimStyle.BAR_EQUALIZER)) {
-                val barH = (barW + h * 0.66f * wave).coerceIn(barW, h * 0.86f)
+                val barH = (barW + h * 0.68f * wave).coerceIn(barW, h * 0.88f)
                 drawRoundRect(
                     color = barColor,
                     topLeft = Offset(startX + i * spacing - barW / 2f, cy - barH / 2f),
                     size = Size(barW, barH),
-                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                    cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
                 )
             } else {
                 val offsetY = if (isSpeaking && speakingStyle == SpeakingAnimStyle.WAVE_DOTS) {
-                    (sin(phase + i * 0.9f) * 4.dp.toPx())
+                    (sin(phase + i * 0.85f) * 4.dp.toPx() * envelope[i])
                 } else 0f
                 drawRect(
                     color = barColor,
@@ -433,6 +458,12 @@ fun ClassicAssistantMessageRow(
                 )
             }
         } else {
+            val accentStripe = when (msg.kind) {
+                MessageKind.ERROR -> MaterialTheme.colorScheme.error
+                MessageKind.CONFIRMATION, MessageKind.CLARIFICATION, MessageKind.PERMISSION -> MaterialTheme.colorScheme.primary
+                MessageKind.SUCCESS -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                else -> MaterialTheme.colorScheme.outline
+            }
             Surface(
                 shape = shape,
                 color = MaterialTheme.colorScheme.surface,
@@ -440,9 +471,19 @@ fun ClassicAssistantMessageRow(
                 tonalElevation = 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .animateContentSize()
                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
             ) {
-                Column(modifier = Modifier.padding(12.dp)) {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(24.dp)
+                            .align(Alignment.Top)
+                            .padding(top = 12.dp)
+                            .background(accentStripe)
+                    )
+                    Column(modifier = Modifier.padding(start = 10.dp, top = 12.dp, end = 12.dp, bottom = 12.dp)) {
                     Row(verticalAlignment = Alignment.Top) {
                         LeoBrandMark(size = 16.dp, modifier = Modifier.padding(top = 4.dp))
                         Spacer(modifier = Modifier.width(10.dp))
@@ -560,6 +601,7 @@ fun ClassicAssistantMessageRow(
                             }
                         }
                     }
+                }
                 }
             }
         }
