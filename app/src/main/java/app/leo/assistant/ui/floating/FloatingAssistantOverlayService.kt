@@ -51,6 +51,7 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import app.leo.assistant.LeoApplication
 import app.leo.assistant.R
+import app.leo.assistant.assistant.service.LeoVoiceInteractionService
 import app.leo.assistant.core.command.AndroidCommandEnvironment
 import app.leo.assistant.ocr.ScreenSearchActivity
 import app.leo.assistant.ocr.ScreenSearchBridge
@@ -502,6 +503,24 @@ class FloatingAssistantOverlayService :
     private fun launchSearchScreenFromOverlay(app: LeoApplication) {
         ScreenSearchBridge.setCapturing(true)
         app.sessionCoordinator.endSession()
+        if (LeoVoiceInteractionService.isReady()) {
+            // Dismiss the overlay immediately so SystemUI captures the app underneath cleanly.
+            hidePanel(restoreBubble = false)
+            Handler(Looper.getMainLooper()).postDelayed({
+                if (!LeoVoiceInteractionService.requestDirectScreenSearch()) {
+                    val fallbackIntent = Intent(this, ScreenSearchActivity::class.java).apply {
+                        putExtra(ScreenSearchActivity.EXTRA_SKIP_ASSIST_SESSION, true)
+                        putExtra(ScreenSearchActivity.EXTRA_PRE_CAPTURE_DELAY_MS, 260L)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                    }
+                    if (!runCatching { startActivity(fallbackIntent); true }.getOrDefault(false)) {
+                        ScreenSearchBridge.setCapturing(false)
+                    }
+                }
+            }, 160L)
+            return
+        }
+
         val capIntent = Intent(this, ScreenSearchActivity::class.java).apply {
             putExtra(ScreenSearchActivity.EXTRA_PRE_CAPTURE_DELAY_MS, 320L)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)

@@ -1014,7 +1014,7 @@ fun PrivacyAndPermissionsSettingsScreen(
                     if (mayHitRestrictedDialog) {
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Sideloaded APK showing 'Restricted setting'? Open App Info -> 3-dot menu -> Allow restricted settings first.",
+                            text = "Locked? App Info -> 3-dot menu -> Allow restricted settings.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )

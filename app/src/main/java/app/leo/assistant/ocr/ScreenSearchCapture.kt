@@ -873,13 +873,7 @@ class ScreenSearchActivity : ComponentActivity() {
                                         Icon(Icons.Rounded.Close, contentDescription = "Close")
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = "Choose how Leo snaps your screen cleanly without Android's 'Restricted setting' lock:",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
+                                Spacer(modifier = Modifier.height(10.dp))
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -905,45 +899,6 @@ class ScreenSearchActivity : ComponentActivity() {
                                         onClick = { launchConsentPrompt() }
                                     ) {
                                         Text("Capture Once")
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Text(
-                                    text = "Or use Accessibility service (if greyed out / 'Restricted setting' on sideloaded APK, open App Info -> 3 dots -> Allow restricted settings first):",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedButton(
-                                        shape = btnShape,
-                                        onClick = {
-                                            openedAccessibilityForSetup = true
-                                            runCatching {
-                                                startActivity(
-                                                    Intent(
-                                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                                        Uri.parse("package:$packageName")
-                                                    ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-                                                )
-                                            }
-                                        }
-                                    ) {
-                                        Text("1. App Info")
-                                    }
-                                    OutlinedButton(
-                                        shape = btnShape,
-                                        onClick = {
-                                            openedAccessibilityForSetup = true
-                                            runCatching {
-                                                startActivity(LeoScreenAccessibilityService.createSettingsIntent(this@ScreenSearchActivity))
-                                            }
-                                        }
-                                    ) {
-                                        Text("2. Accessibility")
                                     }
                                 }
                             }

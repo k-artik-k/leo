@@ -88,6 +88,9 @@ class MainActivity : ComponentActivity() {
     private var openSessionSignal = mutableStateOf(false)
     private var openCameraOcrSignal = mutableStateOf(false)
     private var pendingRetryInput: String? = null
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+    private var pendingDirectScreenSearch = false
+    private var directSearchFallbackRunnable: Runnable? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -459,6 +462,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        pendingDirectScreenSearch = false
+        directSearchFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+        directSearchFallbackRunnable = null
         val app = application as LeoApplication
         if (!FloatingAssistantOverlayService.isPanelActive) {
             app.sessionCoordinator.onRequestDismissSurface = null
@@ -482,27 +488,63 @@ class MainActivity : ComponentActivity() {
             app.speechCoordinator.stopListening()
             app.ttsManager.stopSpeaking()
         }
+        if (pendingDirectScreenSearch && !isChangingConfigurations) {
+            pendingDirectScreenSearch = false
+            directSearchFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+            directSearchFallbackRunnable = null
+            // MainActivity is now stopped/off-screen; pause one frame before taking OS screenshot.
+            mainHandler.postDelayed({ dispatchDirectScreenSearchAfterHide() }, 160L)
+        }
     }
 
     private fun launchDirectScreenSearch(app: LeoApplication) {
         ScreenSearchBridge.setCapturing(true)
         if (LeoVoiceInteractionService.isReady()) {
-            runCatching { moveTaskToBack(true) }
-            Handler(Looper.getMainLooper()).postDelayed({
-                if (!LeoVoiceInteractionService.requestDirectScreenSearch()) {
-                    startActivity(Intent(this, ScreenSearchActivity::class.java).apply {
-                        putExtra(ScreenSearchActivity.EXTRA_SKIP_ASSIST_SESSION, true)
-                        putExtra(ScreenSearchActivity.EXTRA_PRE_CAPTURE_DELAY_MS, 280L)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                    })
+            pendingDirectScreenSearch = true
+            val moved = runCatching { moveTaskToBack(true) }.getOrDefault(false)
+            if (!moved) {
+                pendingDirectScreenSearch = false
+                dispatchDirectScreenSearchAfterHide()
+            } else {
+                directSearchFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+                val fallback = Runnable {
+                    if (pendingDirectScreenSearch) {
+                        pendingDirectScreenSearch = false
+                        dispatchDirectScreenSearchAfterHide()
+                    }
                 }
-            }, 260L)
+                directSearchFallbackRunnable = fallback
+                mainHandler.postDelayed(fallback, 900L)
+            }
         } else {
-            startActivity(Intent(this, ScreenSearchActivity::class.java).apply {
-                putExtra(ScreenSearchActivity.EXTRA_PRE_CAPTURE_DELAY_MS, 440L)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-            })
-            runCatching { moveTaskToBack(true) }
+            val launched = runCatching {
+                startActivity(Intent(this, ScreenSearchActivity::class.java).apply {
+                    putExtra(ScreenSearchActivity.EXTRA_PRE_CAPTURE_DELAY_MS, 440L)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                })
+                true
+            }.getOrDefault(false)
+            if (launched) {
+                runCatching { moveTaskToBack(true) }
+            } else {
+                ScreenSearchBridge.setCapturing(false)
+            }
+        }
+    }
+
+    private fun dispatchDirectScreenSearchAfterHide() {
+        if (!LeoVoiceInteractionService.requestDirectScreenSearch()) {
+            val launched = runCatching {
+                startActivity(Intent(applicationContext, ScreenSearchActivity::class.java).apply {
+                    putExtra(ScreenSearchActivity.EXTRA_SKIP_ASSIST_SESSION, true)
+                    putExtra(ScreenSearchActivity.EXTRA_PRE_CAPTURE_DELAY_MS, 280L)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                })
+                true
+            }.getOrDefault(false)
+            if (!launched) {
+                ScreenSearchBridge.setCapturing(false)
+            }
         }
     }
 

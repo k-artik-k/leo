@@ -11,6 +11,7 @@ import android.service.voice.VoiceInteractionService
 import android.service.voice.VoiceInteractionSession
 import android.service.voice.VoiceInteractionSessionService
 import android.speech.RecognitionService
+import android.util.Log
 import android.view.View
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
@@ -49,6 +50,7 @@ class LeoVoiceInteractionService : VoiceInteractionService() {
     override fun onReady() {
         super.onReady()
         instanceRef = WeakReference(this)
+        runCatching { disabledShowContext = 0 }
     }
 
     override fun onShutdown() {
@@ -60,7 +62,10 @@ class LeoVoiceInteractionService : VoiceInteractionService() {
         val args = Bundle().apply {
             putBoolean(EXTRA_DIRECT_SCREEN_SEARCH, true)
         }
-        showSession(args, VoiceInteractionSession.SHOW_WITH_SCREENSHOT)
+        showSession(
+            args,
+            VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT
+        )
         true
     }.getOrDefault(false)
 
@@ -144,7 +149,7 @@ class LeoVoiceInteractionSession(context: Context) :
                             val openApp = Intent(context, MainActivity::class.java).apply {
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
-                            startAssistantActivity(openApp)
+                            launchFromSession(openApp)
                             finish()
                         },
                         onExpandToFullscreen = {
@@ -152,25 +157,36 @@ class LeoVoiceInteractionSession(context: Context) :
                                 putExtra(MainActivity.EXTRA_OPEN_ASSISTANT_SESSION, true)
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
-                            startAssistantActivity(openApp)
+                            launchFromSession(openApp)
                             finish()
                         },
                         onSearchScreen = {
-                            ScreenSearchBridge.setCapturing(true)
-                            coordinator.endSession()
-                            finish()
-                            startAssistantActivity(Intent(context, ScreenSearchActivity::class.java).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            })
+                            val cachedShot = ScreenSearchBridge.consumeRecentAssistScreenshot()
+                            if (cachedShot != null && !cachedShot.isRecycled) {
+                                ScreenSearchBridge.setCapturing(true)
+                                coordinator.endSession()
+                                shareScreenshotOrFallback(app, cachedShot, recycleInput = true)
+                            } else {
+                                ScreenSearchBridge.setCapturing(true)
+                                coordinator.endSession()
+                                launchFromSession(
+                                    Intent(context, ScreenSearchActivity::class.java).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                )
+                                finish()
+                            }
                         },
                         onOpenLensOcr = {
                             coordinator.endSession()
                             val (ok, _) = app.searchExecutor.launchGoogleLensOrReport()
                             if (!ok) {
-                                startAssistantActivity(Intent(context, MainActivity::class.java).apply {
-                                    action = MainActivity.ACTION_OPEN_OCR
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                })
+                                launchFromSession(
+                                    Intent(context, MainActivity::class.java).apply {
+                                        action = MainActivity.ACTION_OPEN_OCR
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                )
                             }
                             finish()
                         },
@@ -200,14 +216,12 @@ class LeoVoiceInteractionSession(context: Context) :
                 if (!directSearchHandled) {
                     directSearchHandled = true
                     ScreenSearchBridge.setCapturing(false)
-                    runCatching {
-                        startAssistantActivity(
-                            Intent(context, ScreenSearchActivity::class.java).apply {
-                                putExtra(ScreenSearchActivity.EXTRA_SKIP_ASSIST_SESSION, true)
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                            }
-                        )
-                    }
+                    launchFromSession(
+                        Intent(context, ScreenSearchActivity::class.java).apply {
+                            putExtra(ScreenSearchActivity.EXTRA_SKIP_ASSIST_SESSION, true)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                        }
+                    )
                     finish()
                 }
             }
@@ -225,6 +239,10 @@ class LeoVoiceInteractionSession(context: Context) :
 
     override fun onHandleScreenshot(screenshot: Bitmap?) {
         super.onHandleScreenshot(screenshot)
+        Log.i(
+            "LeoVoiceAssist",
+            "onHandleScreenshot isDirect=$isDirectScreenSearch bmp=${screenshot?.width}x${screenshot?.height}"
+        )
         if (!isDirectScreenSearch) {
             ScreenSearchBridge.setAssistScreenshot(screenshot)
             return
@@ -236,47 +254,80 @@ class LeoVoiceInteractionSession(context: Context) :
         val app = context.applicationContext as LeoApplication
         if (screenshot == null || screenshot.isRecycled) {
             ScreenSearchBridge.setCapturing(false)
-            runCatching {
-                startAssistantActivity(
-                    Intent(context, ScreenSearchActivity::class.java).apply {
-                        putExtra(ScreenSearchActivity.EXTRA_SKIP_ASSIST_SESSION, true)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                    }
-                )
-            }
+            launchFromSession(
+                Intent(context, ScreenSearchActivity::class.java).apply {
+                    putExtra(ScreenSearchActivity.EXTRA_SKIP_ASSIST_SESSION, true)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                }
+            )
             finish()
             return
         }
 
         val copyBmp = runCatching { screenshot.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+        if (copyBmp == null) {
+            ScreenSearchBridge.setCapturing(false)
+            launchFromSession(
+                Intent(context, ScreenSearchActivity::class.java).apply {
+                    putExtra(ScreenSearchActivity.EXTRA_SKIP_ASSIST_SESSION, true)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+            finish()
+            return
+        }
+        shareScreenshotOrFallback(app, copyBmp, recycleInput = true)
+    }
+
+    private fun shareScreenshotOrFallback(
+        app: LeoApplication,
+        bitmap: Bitmap,
+        recycleInput: Boolean
+    ) {
         scope.launch {
             try {
-                if (copyBmp != null) {
-                    val uri = ScreenSearchBridge.saveBitmapForLens(context, copyBmp)
-                    copyBmp.recycle()
-                    ScreenSearchBridge.setCapturing(false)
-                    if (uri != null) {
-                        val (ok, _) = app.searchExecutor.searchImageInGoogleLens(uri, callerContext = context)
-                        if (ok) {
-                            finish()
-                            return@launch
-                        }
-                    }
+                val uri = ScreenSearchBridge.saveBitmapForLens(context, bitmap)
+                if (recycleInput && !bitmap.isRecycled) {
+                    runCatching { bitmap.recycle() }
                 }
                 ScreenSearchBridge.setCapturing(false)
-                runCatching {
-                    startAssistantActivity(
-                        Intent(context, ScreenSearchActivity::class.java).apply {
-                            putExtra(ScreenSearchActivity.EXTRA_SKIP_ASSIST_SESSION, true)
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
+                if (uri != null) {
+                    val (ok, msg) = app.searchExecutor.searchImageInGoogleLens(
+                        uri,
+                        callerContext = context,
+                        launcher = ::launchFromSession
                     )
+                    Log.i("LeoVoiceAssist", "searchImageInGoogleLens ok=$ok msg=$msg")
+                    if (ok) {
+                        runCatching { hide() }
+                        finish()
+                        return@launch
+                    }
                 }
+                launchFromSession(
+                    Intent(context, ScreenSearchActivity::class.java).apply {
+                        putExtra(ScreenSearchActivity.EXTRA_SKIP_ASSIST_SESSION, true)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                    }
+                )
                 finish()
             } catch (_: Throwable) {
                 ScreenSearchBridge.setCapturing(false)
                 finish()
             }
+        }
+    }
+
+    private fun launchFromSession(intent: Intent): Boolean {
+        val target = Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            startAssistantActivity(target)
+            true
+        }.getOrElse {
+            runCatching {
+                context.startActivity(target)
+                true
+            }.getOrDefault(false)
         }
     }
 

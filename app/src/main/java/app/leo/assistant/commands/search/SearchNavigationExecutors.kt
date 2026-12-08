@@ -215,7 +215,17 @@ class SearchAndWeatherExecutor(
     /**
      * Shares a captured FileProvider image URI directly into Google Lens to perform Search Screen.
      */
-    fun searchImageInGoogleLens(imageUri: Uri, callerContext: Context = context): Pair<Boolean, String> {
+    fun searchImageInGoogleLens(
+        imageUri: Uri,
+        callerContext: Context = context,
+        launcher: ((Intent) -> Boolean)? = null
+    ): Pair<Boolean, String> {
+        val launchIntent: (Intent) -> Boolean = launcher ?: { intent ->
+            runCatching {
+                callerContext.startActivity(intent)
+                true
+            }.getOrDefault(false)
+        }
         val baseSend = Intent(Intent.ACTION_SEND).apply {
             type = "image/jpeg"
             putExtra(Intent.EXTRA_STREAM, imageUri)
@@ -245,7 +255,7 @@ class SearchAndWeatherExecutor(
                 )
             }
             val targeted = Intent(baseSend).apply { component = comp }
-            if (runCatching { callerContext.startActivity(targeted); true }.getOrDefault(false)) {
+            if (launchIntent(targeted)) {
                 return true to "Opened snapshot in Google Lens."
             }
         }
@@ -254,7 +264,7 @@ class SearchAndWeatherExecutor(
         for (pkg in listOf("com.google.ar.lens", "com.google.android.googlequicksearchbox")) {
             runCatching { context.grantUriPermission(pkg, imageUri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             val pkgSend = Intent(baseSend).apply { setPackage(pkg) }
-            if (runCatching { callerContext.startActivity(pkgSend); true }.getOrDefault(false)) {
+            if (launchIntent(pkgSend)) {
                 return true to "Opened snapshot in Google Lens."
             }
         }
@@ -264,7 +274,7 @@ class SearchAndWeatherExecutor(
             val chooser = Intent.createChooser(baseSend, "Search screen with Google Lens").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            if (runCatching { callerContext.startActivity(chooser); true }.getOrDefault(false)) {
+            if (launchIntent(chooser)) {
                 return true to "Choose Google Lens to search screen."
             }
         }
